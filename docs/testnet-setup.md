@@ -127,7 +127,10 @@ NAV path consumes.
    often hours old because of their heartbeats. With a single 15 min limit,
    quorum "2 of 4" would usually fail. Options: a per-source max age (Reflector
    15 min, RedStone and Chainlink 24 h for stablecoins), or keep 15 min and
-   accept that the demo runs on Reflector + NAV only. **Needs a decision.**
+   accept that the demo runs on Reflector + NAV only.
+   **Decided (Harun, 2026-12-15): per-source max age.** Reflector 15 min,
+   RedStone and Chainlink 24 h for stablecoin feeds. The 200 bps deviation
+   guard and the 2-of-4 quorum still apply on top.
 
 ### Calling the feeds from soroban-sdk 28
 
