@@ -807,6 +807,8 @@ Differences between the code and the sections above, and why.
 | market surplus | transferred to the borrower | `try_transfer`; if it fails (no trustline, deauthorized) it waits in `unclaimed(who)` for `claim_surplus` | one borrower can't block the issuer's settle |
 | market `reconcile` | status `Impaired` -> `Closed` | returns tTBILL taken; `Closed` when no collateral is left, otherwise back to `Active` with debt 0 (the freeze flag keeps the rest locked until unfrozen); `Impaired` is not used as a resting state | everything resolves in one call |
 | market views | | `auction`, `redemption(claim_id)`, `unclaimed(who)`; `Position.claim_id` | UI and demo |
+| market `repay` / `bid` | transfer `min(amount, debt)` | transfer exactly `amount` (what the payer signed), then refund what was not used | interest accrues between simulation and execution, so `min(amount, debt)` changed the transfer and the signed auth no longer matched (found on testnet) |
+| market accrual | | every accruing call writes `MarketState`, even when nothing accrued | otherwise the footprint depends on the second the call was simulated in, and the tx fails on chain when interest does accrue (found on testnet) |
 
 Testnet setup (scripts/testnet/deploy.sh): tTBILL uses NYSE hours (Mon-Fri 13:30-20:00 UTC),
 so outside them the collateral is priced at NAV - 2% and the borrow limit for 1,000 tTBILL
