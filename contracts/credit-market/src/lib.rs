@@ -11,13 +11,15 @@
 
 mod errors;
 mod events;
+mod guards;
+mod health;
 mod interest;
 mod storage;
 pub mod types;
 
 pub use errors::MarketError;
 
-use moku_types::{INDEX_SCALE, math::mul_div_floor};
+use moku_types::{HF_SCALE, INDEX_SCALE, RegistryClient, math::mul_div_floor};
 use soroban_sdk::{
     Address, Env, MuxedAddress, String, contract, contractimpl, panic_with_error, token::TokenClient,
 };
@@ -29,8 +31,8 @@ use stellar_tokens::fungible::{
     total_supply::{self, FungibleTotalSupply, TotalSupply},
 };
 
-use crate::events::{Accrued, Supply, WithdrawSupply};
-use crate::types::{Config, MarketState, RateModel};
+use crate::events::{Accrued, CollateralIn, CollateralOut, PositionFrozen, Supply, WithdrawSupply};
+use crate::types::{Config, MarketState, Position, PositionStatus, RateModel};
 
 /// Shares minted to the market itself on the first supply, so the share
 /// price can't be inflated by donating to an empty vault (ERC-4626 trick).
@@ -186,6 +188,90 @@ impl CreditMarket {
             return INDEX_SCALE;
         }
         mul_div_floor(interest::total_assets(&Self::current_state(e)), INDEX_SCALE, supply)
+    }
+
+    // ------------------------------------------------------------ borrower: collateral
+
+    /// Locks `amount` tTBILL as collateral for `from`.
+    pub fn deposit_collateral(e: &Env, from: Address, amount: i128) -> Result<(), MarketError> {
+        from.require_auth();
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &from);
+        if pos.status == PositionStatus::Closed {
+            pos = Position::empty(); // reopen a fully settled position
+        }
+
+        // clear Moku errors instead of the SAC's generic #11
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &from, &pos)?;
+        guards::active(&pos)?;
+        guards::bond_ok(e, &cfg)?;
+
+        TokenClient::new(e, &cfg.collateral).transfer(&from, &e.current_contract_address(), &amount);
+        pos.collateral += amount;
+        s.booked_collateral += amount;
+        storage::set_position(e, &from, &pos);
+        storage::set_state(e, &s);
+
+        CollateralIn { borrower: from, amount }.publish(e);
+        Ok(())
+    }
+
+    /// Takes collateral back. With open debt the health factor must stay >= 1.
+    pub fn withdraw_collateral(e: &Env, to: Address, amount: i128) -> Result<(), MarketError> {
+        to.require_auth();
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &to);
+
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &to, &pos)?;
+        guards::active(&pos)?;
+        if amount > pos.collateral {
+            return Err(MarketError::InvalidAmount);
+        }
+
+        let remaining = pos.collateral - amount;
+        let debt = health::debt(&pos, &s);
+        if debt > 0 {
+            let params = guards::risk_params(e, &cfg);
+            let price = guards::price(e, &cfg)?;
+            let value = health::collateral_value(remaining, price);
+            if health::health_factor(value, params.liq_threshold_bps, debt) < HF_SCALE {
+                return Err(MarketError::HealthFactorTooLow);
+            }
+        }
+
+        pos.collateral = remaining;
+        s.booked_collateral -= amount;
+        storage::set_position(e, &to, &pos);
+        storage::set_state(e, &s);
+        TokenClient::new(e, &cfg.collateral).transfer(&e.current_contract_address(), &to, &amount);
+
+        CollateralOut { borrower: to, amount }.publish(e);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ circuit breaker
+
+    /// Issuer freezes or unfreezes one borrower's position (e.g. a sanctions
+    /// hit). A frozen position can't borrow, withdraw or be auctioned, but can
+    /// always repay.
+    pub fn set_position_frozen(e: &Env, borrower: Address, frozen: bool) {
+        storage::bump_instance(e);
+        let cfg = storage::config(e);
+        RegistryClient::new(e, &cfg.registry).issuer_info(&cfg.collateral).issuer.require_auth();
+        let mut pos = storage::position(e, &borrower);
+        pos.frozen = frozen;
+        storage::set_position(e, &borrower, &pos);
+        PositionFrozen { borrower, frozen }.publish(e);
     }
 
     // ------------------------------------------------------------ keeper / views
