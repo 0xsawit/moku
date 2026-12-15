@@ -984,3 +984,21 @@ fn bond_too_small_leaves_bad_debt_for_suppliers() {
     assert_eq!(t.market.debt_of(&rich), 0);
     assert!(t.market.share_price() < INDEX_SCALE * 61 / 100);
 }
+
+#[test]
+fn accruing_calls_always_write_the_state() {
+    // Found on testnet: a start_auction simulated in the same second as the
+    // last accrual had nothing to accrue, so its footprint only read the
+    // market instance. A few seconds later, when it ran, interest did
+    // accrue, the state was written and the tx failed with "access outside
+    // the footprint". So every accruing call writes the state, even with
+    // nothing to accrue, and its footprint no longer depends on when it was
+    // simulated.
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+
+    t.market.accrue(); // same timestamp as the borrow: nothing to accrue
+    let writes = t.env.cost_estimate().resources().write_entries;
+    assert!(writes >= 1, "accrue wrote {writes} entries");
+}
