@@ -14,7 +14,7 @@
 # deployments/testnet-txs.log. If this machine has no keys for
 # deployments/testnet.json (a fresh clone), a fresh Moku is deployed first.
 #
-# usage: npm run demo            all three (~6 min)
+# usage: npm run demo            all three (~7 min)
 #        npm run demo -- a       one scenario (a, b or c)
 
 source "$(dirname "$0")/../testnet/lib.sh"
