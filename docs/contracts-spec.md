@@ -159,7 +159,7 @@ plus two mock publishers that act as independent checks:
 | Asset | Sources (testnet IDs in `docs/testnet-setup.md`) | Max age per source | Quorum |
 |---|---|---|---|
 | USDC/USD (debt asset; tUSDC is priced as USDC) | Reflector CEX/DEX `Other("USDC")`, RedStone adapter `"USDC"`, Chainlink USDC/USD `data_id 01a80ff2…` | Reflector 15 min, RedStone 24 h, Chainlink 24 h (decided) | 2 of 3 |
-| tTBILL/USD | issuer NAV (Push, `is_nav`) + mock publisher A + mock publisher B | NAV 26 h open / 96 h closed **[OPEN]**, mocks same | 2 of 3 |
+| tTBILL/USD | issuer NAV (Push, `is_nav`) + mock publisher A + mock publisher B | NAV 26 h open / 96 h closed (decided), mocks same | 2 of 3 |
 
 Why per-source ages: on testnet only Reflector updates every 5 min; RedStone and
 Chainlink stablecoin feeds were 1.5 h to 16 h old when checked. One global 15 min limit
@@ -223,7 +223,7 @@ fn price(e, asset: Asset, timestamp: u64) -> Option<PriceData>;  // None (no his
    Chainlink `ProxyReadError`, call trapped), normalize to 14 dp and seconds, then mark
    `Stale` (`now - ts > source.max_age_secs`).
 3. If market **closed** (`hours` set and outside window, or `force_closed`):
-   take the latest NAV reading, require age <= NAV closed max age **[OPEN]**,
+   take the latest NAV reading, require age <= 96 h (closed NAV max age, decided),
    return `nav * (10_000 - closed_haircut_bps) / 10_000`. No quorum needed.
 4. If open: median of fresh readings; drop readings with
    `|p - median| * 10_000 / median > max_deviation_bps` (`Deviant`); recompute median
@@ -726,7 +726,7 @@ reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 | 1 | Clawback attribution in `reconcile` | **Decided:** option A, freeze-first rule |
 | 2 | Supplier position | Internal shares (no token). Alternative: OZ `stellar-tokens` fungible "mkUSDC" share token, more judging value, ~half a day more |
 | 3 | Interest curve values | PRD says 2% base; app design says 1% / 7.05% at 80% kink / 20% at 100%, reserve 10%. Pick one |
-| 4 | NAV age while market closed | 26 h fails every weekend (Fri close → Mon open is ~65 h). Proposal: 96 h when closed, 26 h when open |
+| 4 | NAV age while market closed | **Decided:** 96 h closed, 26 h open (26 h alone fails every weekend; Fri close to Mon open is ~65 h) |
 | 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but no public feed prices tTBILL) |
 | 6 | USDC feed max age | **Decided:** per source: Reflector 15 min, RedStone and Chainlink 24 h (PRD's single 15 min would fail quorum on testnet) |
 | 7 | Redemption: all collateral or only unfilled part | All collateral (simpler); surplus returned to borrower |
