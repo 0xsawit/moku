@@ -63,7 +63,9 @@ mod test {
 
     #[test]
     fn force_closed_wins() {
-        let Hours::Window(mut h) = nyse() else { unreachable!() };
+        let Hours::Window(mut h) = nyse() else {
+            unreachable!()
+        };
         h.force_closed = true;
         assert!(!is_open(&Hours::Window(h), MONDAY + 50_000));
     }

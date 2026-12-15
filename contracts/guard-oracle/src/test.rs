@@ -18,7 +18,9 @@ pub struct MockSep40;
 #[contractimpl]
 impl MockSep40 {
     pub fn set(e: Env, price: i128, timestamp: u64) {
-        e.storage().instance().set(&symbol_short!("p"), &PriceData { price, timestamp });
+        e.storage()
+            .instance()
+            .set(&symbol_short!("p"), &PriceData { price, timestamp });
     }
     pub fn lastprice(e: Env, _asset: Asset) -> Option<PriceData> {
         e.storage().instance().get(&symbol_short!("p"))
@@ -31,7 +33,9 @@ pub struct MockRedStone;
 #[contractimpl]
 impl MockRedStone {
     pub fn set(e: Env, price: u128, timestamp_ms: u64) {
-        e.storage().instance().set(&symbol_short!("p"), &(price, timestamp_ms));
+        e.storage()
+            .instance()
+            .set(&symbol_short!("p"), &(price, timestamp_ms));
     }
     /// Traps when nothing was set, like a feed that does not exist.
     pub fn read_price_data_for_feed(e: Env, _feed_id: String) -> RedStonePriceData {
@@ -50,15 +54,25 @@ pub struct MockChainlink;
 #[contractimpl]
 impl MockChainlink {
     pub fn set(e: Env, answer: i128, timestamp: u64) {
-        e.storage().instance().set(&symbol_short!("p"), &(answer, timestamp));
+        e.storage()
+            .instance()
+            .set(&symbol_short!("p"), &(answer, timestamp));
     }
-    pub fn latest_round(e: Env, _data_id: BytesN<32>, _decimals: u32) -> Result<Round, ProxyReadError> {
+    pub fn latest_round(
+        e: Env,
+        _data_id: BytesN<32>,
+        _decimals: u32,
+    ) -> Result<Round, ProxyReadError> {
         let (answer, timestamp): (i128, u64) = e
             .storage()
             .instance()
             .get(&symbol_short!("p"))
             .ok_or(ProxyReadError::NoDataPresent)?;
-        Ok(Round { answer: I256::from_i128(&e, answer), round_id: 1, timestamp })
+        Ok(Round {
+            answer: I256::from_i128(&e, answer),
+            round_id: 1,
+            timestamp,
+        })
     }
 }
 
@@ -86,13 +100,21 @@ struct T<'a> {
 }
 
 fn nyse() -> MarketHours {
-    MarketHours { open_secs_utc: 48_600, close_secs_utc: 72_000, weekdays_mask: 0b1_1111, force_closed: false }
+    MarketHours {
+        open_secs_utc: 48_600,
+        close_secs_utc: 72_000,
+        weekdays_mask: 0b1_1111,
+        force_closed: false,
+    }
 }
 
 fn push(id: u32, publisher: &Address, is_nav: bool) -> SourceCfg {
     SourceCfg {
         id,
-        kind: SourceKind::Push(PushSource { publisher: publisher.clone(), is_nav }),
+        kind: SourceKind::Push(PushSource {
+            publisher: publisher.clone(),
+            is_nav,
+        }),
         max_age_secs: 26 * HOUR,
     }
 }
@@ -153,7 +175,12 @@ fn setup<'a>() -> T<'a> {
     oracle.set_asset(&usdc, &usdc_cfg, &owner);
 
     let tbill_cfg = AssetCfg {
-        sources: vec![&env, push(1, &issuer, true), push(2, &pub_a, false), push(3, &pub_b, false)],
+        sources: vec![
+            &env,
+            push(1, &issuer, true),
+            push(2, &pub_a, false),
+            push(3, &pub_b, false),
+        ],
         quorum: 2,
         max_deviation_bps: 200,
         closed_haircut_bps: 200,
@@ -162,7 +189,18 @@ fn setup<'a>() -> T<'a> {
     };
     oracle.set_asset(&tbill, &tbill_cfg, &issuer);
 
-    T { env, oracle, issuer, pub_a, pub_b, reflector, redstone, chainlink, usdc, tbill }
+    T {
+        env,
+        oracle,
+        issuer,
+        pub_a,
+        pub_b,
+        reflector,
+        redstone,
+        chainlink,
+        usdc,
+        tbill,
+    }
 }
 
 /// USDC feeds: Reflector 14 dp, RedStone 8 dp + ms, Chainlink 8 dp.
@@ -192,17 +230,29 @@ fn set_asset_rejects_bad_configs() {
     let admin = t.issuer.clone();
 
     cfg.quorum = 4; // more than 3 sources
-    assert_eq!(t.oracle.try_set_asset(&t.tbill, &cfg, &admin), Err(Ok(OracleError::InvalidConfig.into())));
+    assert_eq!(
+        t.oracle.try_set_asset(&t.tbill, &cfg, &admin),
+        Err(Ok(OracleError::InvalidConfig.into()))
+    );
 
     let mut cfg = t.oracle.asset_cfg(&t.tbill);
     cfg.sources.set(1, push(1, &t.pub_a, false)); // duplicate id 1
-    assert_eq!(t.oracle.try_set_asset(&t.tbill, &cfg, &admin), Err(Ok(OracleError::InvalidConfig.into())));
+    assert_eq!(
+        t.oracle.try_set_asset(&t.tbill, &cfg, &admin),
+        Err(Ok(OracleError::InvalidConfig.into()))
+    );
 
     let mut cfg = t.oracle.asset_cfg(&t.tbill);
     cfg.sources.set(0, push(1, &t.issuer, false)); // trading hours but no NAV
-    assert_eq!(t.oracle.try_set_asset(&t.tbill, &cfg, &admin), Err(Ok(OracleError::InvalidConfig.into())));
+    assert_eq!(
+        t.oracle.try_set_asset(&t.tbill, &cfg, &admin),
+        Err(Ok(OracleError::InvalidConfig.into()))
+    );
 
-    assert_eq!(t.oracle.assets(), vec![&t.env, t.usdc.clone(), t.tbill.clone()]);
+    assert_eq!(
+        t.oracle.assets(),
+        vec![&t.env, t.usdc.clone(), t.tbill.clone()]
+    );
     assert_eq!(t.oracle.decimals(), 14);
     assert_eq!(t.oracle.base(), Asset::Other(Symbol::new(&t.env, "USD")));
 }
@@ -214,7 +264,9 @@ fn publish_checks_publisher_and_timestamps() {
 
     let res = t.oracle.try_publish(&t.pub_a, &t.tbill, &1, &ONE, &now); // NAV slot, wrong key
     assert_eq!(res, Err(Ok(OracleError::NotPublisher)));
-    let res = t.oracle.try_publish(&t.issuer, &t.tbill, &1, &ONE, &(now + 1));
+    let res = t
+        .oracle
+        .try_publish(&t.issuer, &t.tbill, &1, &ONE, &(now + 1));
     assert_eq!(res, Err(Ok(OracleError::TimestampInFuture)));
     let res = t.oracle.try_publish(&t.issuer, &t.tbill, &1, &0, &now);
     assert_eq!(res, Err(Ok(OracleError::InvalidPrice)));
@@ -224,7 +276,13 @@ fn publish_checks_publisher_and_timestamps() {
     t.oracle.publish(&t.issuer, &t.tbill, &1, &ONE, &now);
     let res = t.oracle.try_publish(&t.issuer, &t.tbill, &1, &ONE, &now);
     assert_eq!(res, Err(Ok(OracleError::TimestampNotIncreasing)));
-    assert_eq!(t.oracle.pushed_price(&t.tbill, &1), Some(PriceData { price: ONE, timestamp: now }));
+    assert_eq!(
+        t.oracle.pushed_price(&t.tbill, &1),
+        Some(PriceData {
+            price: ONE,
+            timestamp: now
+        })
+    );
 }
 
 #[test]
@@ -233,7 +291,10 @@ fn issuer_can_rotate_publisher() {
     let new_key = Address::generate(&t.env);
     t.oracle.set_publisher(&t.tbill, &2, &new_key);
     let now = t.env.ledger().timestamp();
-    assert_eq!(t.oracle.try_publish(&t.pub_a, &t.tbill, &2, &ONE, &now), Err(Ok(OracleError::NotPublisher)));
+    assert_eq!(
+        t.oracle.try_publish(&t.pub_a, &t.tbill, &2, &ONE, &now),
+        Err(Ok(OracleError::NotPublisher))
+    );
     t.oracle.publish(&new_key, &t.tbill, &2, &ONE, &now);
 }
 
@@ -272,7 +333,10 @@ fn stale_feed_is_dropped_but_quorum_holds() {
     set_usdc(&t, ONE, 100_000_000, 100_000_000);
     t.reflector.set(&ONE, &(MON_OPEN - 16 * 60)); // 16 min > 15 min limit
     assert_eq!(t.oracle.safe_price(&t.usdc).price, ONE);
-    assert_eq!(status_of(&t.oracle.price_detail(&t.usdc), 1), SourceStatus::Stale);
+    assert_eq!(
+        status_of(&t.oracle.price_detail(&t.usdc), 1),
+        SourceStatus::Stale
+    );
 }
 
 #[test]
@@ -280,7 +344,10 @@ fn quorum_not_met_refuses_price() {
     let t = setup();
     t.reflector.set(&ONE, &(MON_OPEN - 60));
     // RedStone never set (call traps), Chainlink has no data
-    assert_eq!(t.oracle.try_safe_price(&t.usdc), Err(Ok(OracleError::QuorumNotMet)));
+    assert_eq!(
+        t.oracle.try_safe_price(&t.usdc),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
     assert_eq!(t.oracle.lastprice(&t.usdc), None);
 
     let d = t.oracle.price_detail(&t.usdc);
@@ -297,7 +364,13 @@ fn quorum_not_met_refuses_price() {
 fn tbill_open_market_priced_in_usdc() {
     let t = setup();
     set_usdc(&t, 99_990_000_000_000, 99_990_000, 99_990_000); // USDC = 0.9999
-    publish_tbill(&t, 101 * ONE / 100, 101 * ONE / 100, 1_011 * ONE / 1_000, MON_OPEN - HOUR);
+    publish_tbill(
+        &t,
+        101 * ONE / 100,
+        101 * ONE / 100,
+        1_011 * ONE / 1_000,
+        MON_OPEN - HOUR,
+    );
 
     // median 1.01 USD / 0.9999 USD per USDC = 1.010101... USDC
     let p = t.oracle.safe_price(&t.tbill);
@@ -309,14 +382,23 @@ fn tbill_open_market_priced_in_usdc() {
 fn tbill_needs_two_fresh_publishers_while_open() {
     let t = setup();
     set_usdc(&t, ONE, 100_000_000, 100_000_000);
-    t.oracle.publish(&t.issuer, &t.tbill, &1, &ONE, &(MON_OPEN - HOUR));
-    assert_eq!(t.oracle.try_safe_price(&t.tbill), Err(Ok(OracleError::QuorumNotMet)));
+    t.oracle
+        .publish(&t.issuer, &t.tbill, &1, &ONE, &(MON_OPEN - HOUR));
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
 
     // a mock publisher 27 h old is stale (26 h limit)
-    t.oracle.publish(&t.pub_a, &t.tbill, &2, &ONE, &(MON_OPEN - 27 * HOUR));
-    assert_eq!(t.oracle.try_safe_price(&t.tbill), Err(Ok(OracleError::QuorumNotMet)));
+    t.oracle
+        .publish(&t.pub_a, &t.tbill, &2, &ONE, &(MON_OPEN - 27 * HOUR));
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
 
-    t.oracle.publish(&t.pub_b, &t.tbill, &3, &ONE, &(MON_OPEN - HOUR));
+    t.oracle
+        .publish(&t.pub_b, &t.tbill, &3, &ONE, &(MON_OPEN - HOUR));
     assert_eq!(t.oracle.safe_price(&t.tbill).price, ONE);
 }
 
@@ -324,7 +406,10 @@ fn tbill_needs_two_fresh_publishers_while_open() {
 fn tbill_fails_when_usdc_fails() {
     let t = setup();
     publish_tbill(&t, ONE, ONE, ONE, MON_OPEN - HOUR);
-    assert_eq!(t.oracle.try_safe_price(&t.tbill), Err(Ok(OracleError::QuorumNotMet)));
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
 }
 
 #[test]
@@ -353,7 +438,10 @@ fn closed_market_nav_older_than_96h_is_refused() {
     publish_tbill(&t, ONE, ONE, ONE, SAT - 97 * HOUR);
     t.env.ledger().with_mut(|l| l.timestamp = SAT);
     set_usdc(&t, ONE, 100_000_000, 100_000_000);
-    assert_eq!(t.oracle.try_safe_price(&t.tbill), Err(Ok(OracleError::NavStale)));
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::NavStale))
+    );
     assert_eq!(t.oracle.try_nav(&t.tbill), Err(Ok(OracleError::NavStale)));
 }
 
@@ -383,7 +471,10 @@ fn nav_is_raw_usd() {
 fn unknown_asset() {
     let t = setup();
     let other = Asset::Other(Symbol::new(&t.env, "XLM"));
-    assert_eq!(t.oracle.try_safe_price(&other), Err(Ok(OracleError::AssetNotSupported)));
+    assert_eq!(
+        t.oracle.try_safe_price(&other),
+        Err(Ok(OracleError::AssetNotSupported))
+    );
     assert_eq!(t.oracle.lastprice(&other), None);
     assert!(t.oracle.try_price_detail(&other).is_err());
 }

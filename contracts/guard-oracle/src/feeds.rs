@@ -51,7 +51,9 @@ pub trait RedStoneFeed {
 }
 
 pub fn read_redstone(e: &Env, src: &RedStoneSource) -> Raw {
-    let Ok(Ok(data)) = RedStoneClient::new(e, &src.adapter).try_read_price_data_for_feed(&src.feed_id) else {
+    let Ok(Ok(data)) =
+        RedStoneClient::new(e, &src.adapter).try_read_price_data_for_feed(&src.feed_id)
+    else {
         return Raw::Failed;
     };
     let price = data
@@ -93,7 +95,11 @@ pub trait ChainlinkFeed {
 
 pub fn read_chainlink(e: &Env, src: &ChainlinkSource) -> Raw {
     match ChainlinkClient::new(e, &src.proxy).try_latest_round(&src.data_id, &src.decimals) {
-        Ok(Ok(round)) => match round.answer.to_i128().and_then(|a| rescale(a, src.decimals)) {
+        Ok(Ok(round)) => match round
+            .answer
+            .to_i128()
+            .and_then(|a| rescale(a, src.decimals))
+        {
             Some(price) => Raw::Price(price, round.timestamp),
             None => Raw::Failed,
         },

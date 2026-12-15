@@ -54,7 +54,12 @@ impl GuardOracle {
             assets.push_back(asset.clone());
             storage::set_assets(e, &assets);
         }
-        AssetSet { asset, cfg, asset_admin }.publish(e);
+        AssetSet {
+            asset,
+            cfg,
+            asset_admin,
+        }
+        .publish(e);
     }
 
     #[only_owner]
@@ -123,7 +128,12 @@ impl GuardOracle {
             panic_with_error!(e, OracleError::UnknownSource);
         }
         storage::set_cfg(e, &asset, &cfg);
-        PublisherSet { asset, source_id, publisher }.publish(e);
+        PublisherSet {
+            asset,
+            source_id,
+            publisher,
+        }
+        .publish(e);
     }
 
     // ------------------------------------------------------------ publishers
@@ -166,7 +176,13 @@ impl GuardOracle {
         }
 
         storage::set_pushed(e, &asset, source_id, &PriceData { price, timestamp });
-        PricePushed { asset, source_id, price, timestamp }.publish(e);
+        PricePushed {
+            asset,
+            source_id,
+            price,
+            timestamp,
+        }
+        .publish(e);
         Ok(())
     }
 

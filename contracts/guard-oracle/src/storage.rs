@@ -22,17 +22,24 @@ pub enum DataKey {
 }
 
 pub fn bump_instance(e: &Env) {
-    e.storage().instance().extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+    e.storage()
+        .instance()
+        .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 }
 
 fn bump(e: &Env, key: &DataKey) {
-    e.storage().persistent().extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+    e.storage()
+        .persistent()
+        .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
 }
 
 // ---- assets list ----
 
 pub fn assets(e: &Env) -> Vec<Asset> {
-    e.storage().instance().get(&DataKey::Assets).unwrap_or(Vec::new(e))
+    e.storage()
+        .instance()
+        .get(&DataKey::Assets)
+        .unwrap_or(Vec::new(e))
 }
 
 pub fn set_assets(e: &Env, assets: &Vec<Asset>) {
@@ -62,8 +69,12 @@ pub fn set_cfg(e: &Env, asset: &Asset, cfg: &AssetCfg) {
 }
 
 pub fn remove_cfg(e: &Env, asset: &Asset) {
-    e.storage().persistent().remove(&DataKey::AssetCfg(asset.clone()));
-    e.storage().persistent().remove(&DataKey::AssetAdmin(asset.clone()));
+    e.storage()
+        .persistent()
+        .remove(&DataKey::AssetCfg(asset.clone()));
+    e.storage()
+        .persistent()
+        .remove(&DataKey::AssetAdmin(asset.clone()));
 }
 
 // ---- asset admin ----

@@ -66,10 +66,18 @@ fn evaluate_usd(e: &Env, asset: &Asset, cfg: &AssetCfg) -> Evaluation {
     } else {
         closed_nav(cfg, &mut readings, now)
     };
-    Evaluation { result, readings, market_open, used }
+    Evaluation {
+        result,
+        readings,
+        market_open,
+        used,
+    }
 }
 
-fn aggregate_open(cfg: &AssetCfg, readings: &mut Vec<SourceReading>) -> (Result<PriceData, OracleError>, u32) {
+fn aggregate_open(
+    cfg: &AssetCfg,
+    readings: &mut Vec<SourceReading>,
+) -> (Result<PriceData, OracleError>, u32) {
     // first median over every fresh reading
     let mut buf = [0i128; MAX_SOURCES as usize];
     let mut n = 0;
@@ -109,11 +117,21 @@ fn aggregate_open(cfg: &AssetCfg, readings: &mut Vec<SourceReading>) -> (Result<
         return (Err(OracleError::QuorumNotMet), used);
     }
     let price = median(&mut kept[..k]);
-    (Ok(PriceData { price, timestamp: oldest }), used)
+    (
+        Ok(PriceData {
+            price,
+            timestamp: oldest,
+        }),
+        used,
+    )
 }
 
 /// Market closed: only the NAV counts (up to 96 h old), minus the haircut.
-fn closed_nav(cfg: &AssetCfg, readings: &mut Vec<SourceReading>, now: u64) -> (Result<PriceData, OracleError>, u32) {
+fn closed_nav(
+    cfg: &AssetCfg,
+    readings: &mut Vec<SourceReading>,
+    now: u64,
+) -> (Result<PriceData, OracleError>, u32) {
     let mut result = Err(OracleError::NavStale);
     let mut used = 0;
     for (i, src) in cfg.sources.iter().enumerate() {
@@ -134,7 +152,10 @@ fn closed_nav(cfg: &AssetCfg, readings: &mut Vec<SourceReading>, now: u64) -> (R
             r.status = SourceStatus::Used;
             used = 1;
             let price = mul_div_floor(nav, BPS - cfg.closed_haircut_bps as i128, BPS);
-            result = Ok(PriceData { price, timestamp: r.timestamp });
+            result = Ok(PriceData {
+                price,
+                timestamp: r.timestamp,
+            });
         }
         readings.set(i, r);
     }

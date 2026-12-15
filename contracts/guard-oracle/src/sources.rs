@@ -37,7 +37,12 @@ pub fn read(e: &Env, asset: &Asset, src: &SourceCfg, now: u64) -> SourceReading 
             } else {
                 SourceStatus::Used
             };
-            SourceReading { id: src.id, price: Some(price), timestamp, status }
+            SourceReading {
+                id: src.id,
+                price: Some(price),
+                timestamp,
+                status,
+            }
         }
         Raw::Price(..) | Raw::Failed => failed(src.id, SourceStatus::Failed),
         Raw::Missing => failed(src.id, SourceStatus::Missing),
@@ -50,7 +55,12 @@ pub fn age(now: u64, timestamp: u64) -> u64 {
 }
 
 fn failed(id: u32, status: SourceStatus) -> SourceReading {
-    SourceReading { id, price: None, timestamp: 0, status }
+    SourceReading {
+        id,
+        price: None,
+        timestamp: 0,
+        status,
+    }
 }
 
 /// Converts a fixed-point value with `from` decimals to 14 decimals.
@@ -74,7 +84,10 @@ mod test {
     fn rescale_up_and_down() {
         assert_eq!(rescale(99_980_963, 8), Some(99_980_963_000_000)); // RedStone 8 dp
         assert_eq!(rescale(99_991_111_724_958, 14), Some(99_991_111_724_958)); // Reflector
-        assert_eq!(rescale(1_041_000_000_000_000_000, 18), Some(104_100_000_000_000)); // NAV 18 dp
+        assert_eq!(
+            rescale(1_041_000_000_000_000_000, 18),
+            Some(104_100_000_000_000)
+        ); // NAV 18 dp
         assert_eq!(rescale(1, 39), None);
         assert_eq!(rescale(i128::MAX, 0), None);
     }
