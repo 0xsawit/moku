@@ -1,8 +1,9 @@
 # Moku contract interface spec
 
-Status: **v0.4 (2026-12-15)**. guard-oracle, issuer-registry and the borrow path of
-credit-market are implemented (PR #4); where the code differs from this text, see
-section 8. Decisions Harun made
+Status: **v0.5 (2026-12-16)**. All four contracts are implemented: guard-oracle,
+issuer-registry and the borrow path (PR #4), then redemption-queue, the Dutch auction,
+the redemption fallback and `reconcile` (v0.5). Where the code differs from this text,
+see section 8. Decisions Harun made
 on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
@@ -789,6 +790,23 @@ Differences between the code and the sections above, and why.
 | market | | views `debt_of(who)` (no price needed), `position(who)`, `config()`, `rate_model()`, `total_debt()`; `Account.frozen` | UI and scripts |
 | market `withdraw_supply` limit | "limited by cash" | limited by `cash - reserves` | reserves belong to the protocol |
 | market `supply` dead shares | "mint 1_000 dead shares to the contract" | the first supplier receives `amount - 1_000` shares, the market holds 1_000 | same effect, no unbacked shares |
+
+### v0.5: queue, auction, redemption fallback, reconcile
+
+| Where | Spec said | Code does | Why |
+|---|---|---|---|
+| queue `settle` / `force_settle` | tTBILL queue -> issuer | the queue **burns** the redeemed tTBILL | on a classic asset, paying the issuer account is a burn anyway; burning also works when the SAC admin is a contract (and in tests) |
+| queue `Claim` | | adds `enqueue_nav` (NAV when the claim opened, 0 if none) | `force_settle` falls back to it when the NAV went stale, so an issuer that stops publishing can't block the bond payout |
+| queue | | `is_market`, `config` views; `QueueError::InvalidAmount` (7); `QueueError` lives in `moku-types` | the market and scripts use them |
+| market `start_auction` | `(borrower)` | `(keeper, borrower)`, keeper signs; returns the `Auction` | the `auction_started` event names the caller |
+| market `current_bonus_bps` | `u32` | `Result<u32, MarketError>` (`NoAuction`) | |
+| market `bid` | | allowed after `end` (at the max bonus) until someone calls `expire_auction`; if repay + bonus needs more collateral than the position has, the liquidator gets all of it and pays proportionally less | more chances to liquidate; no overpaying |
+| market `expire_auction` | | returns claim id `0` and just closes the auction when HF is back >= 1 (or no collateral is left); refused for frozen borrowers | |
+| market queue address | `Config` holds the queue | read live from `registry.issuer_info(collateral).redemption_queue` and recorded per claim (`Redemption` record); only that queue may call `on_redemption_settled` | one source of truth (the issuer's registry entry) |
+| market frozen debt | "freezes the debt amount" | debt leaves the interest-bearing shares into `MarketState.in_redemption`, which still counts in `total_assets` and in utilization | share price doesn't dip while the issuer settles |
+| market surplus | transferred to the borrower | `try_transfer`; if it fails (no trustline, deauthorized) it waits in `unclaimed(who)` for `claim_surplus` | one borrower can't block the issuer's settle |
+| market `reconcile` | status `Impaired` -> `Closed` | returns tTBILL taken; `Closed` when no collateral is left, otherwise back to `Active` with debt 0 (the freeze flag keeps the rest locked until unfrozen); `Impaired` is not used as a resting state | everything resolves in one call |
+| market views | | `auction`, `redemption(claim_id)`, `unclaimed(who)`; `Position.claim_id` | UI and demo |
 
 Testnet setup (scripts/testnet/deploy.sh): tTBILL uses NYSE hours (Mon-Fri 13:30-20:00 UTC),
 so outside them the collateral is priced at NAV - 2% and the borrow limit for 1,000 tTBILL
