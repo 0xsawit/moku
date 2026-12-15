@@ -827,6 +827,7 @@ dependencies = [
 name = "guard-oracle"
 version = "0.1.0"
 dependencies = [
+ "moku-types",
  "soroban-sdk",
  "stellar-access",
  "stellar-macros",

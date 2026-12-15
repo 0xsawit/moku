@@ -1,0 +1,52 @@
+//! Config validation for `set_asset` and `set_market_hours`.
+
+use moku_types::{Asset, BPS_U32, OracleError};
+
+use crate::types::{AssetCfg, MarketHours, SourceKind};
+
+/// Upper bound on sources per asset; keeps the median a small stack sort.
+pub const MAX_SOURCES: u32 = 8;
+
+pub fn validate_asset(asset: &Asset, cfg: &AssetCfg) -> Result<(), OracleError> {
+    let n = cfg.sources.len();
+    if n == 0 || n > MAX_SOURCES || cfg.quorum == 0 || cfg.quorum > n {
+        return Err(OracleError::InvalidConfig);
+    }
+    if cfg.max_deviation_bps > BPS_U32 || cfg.closed_haircut_bps > BPS_U32 {
+        return Err(OracleError::InvalidConfig);
+    }
+    if cfg.quote.as_ref() == Some(asset) {
+        return Err(OracleError::InvalidConfig);
+    }
+    if let Some(hours) = &cfg.hours {
+        validate_hours(hours)?;
+    }
+
+    let mut nav_sources = 0;
+    for (i, src) in cfg.sources.iter().enumerate() {
+        // ids must be unique: they key the pushed prices
+        for other in cfg.sources.iter().skip(i + 1) {
+            if other.id == src.id {
+                return Err(OracleError::InvalidConfig);
+            }
+        }
+        if let SourceKind::Push(p) = &src.kind
+            && p.is_nav
+        {
+            nav_sources += 1;
+        }
+    }
+    // At most one NAV. A market with trading hours needs one, because the
+    // NAV alone prices the asset while the market is closed.
+    if nav_sources > 1 || (cfg.hours.is_some() && nav_sources == 0) {
+        return Err(OracleError::InvalidConfig);
+    }
+    Ok(())
+}
+
+pub fn validate_hours(h: &MarketHours) -> Result<(), OracleError> {
+    if h.open_secs_utc >= h.close_secs_utc || h.close_secs_utc > 86_400 || h.weekdays_mask > 0x7f {
+        return Err(OracleError::InvalidConfig);
+    }
+    Ok(())
+}

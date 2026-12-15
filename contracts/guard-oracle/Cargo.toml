@@ -1,6 +1,6 @@
 [package]
 name = "guard-oracle"
-description = "Moku guard oracle: price + NAV feed with staleness and deviation guards"
+description = "Moku guard oracle: SEP-40 median of Reflector/RedStone/Chainlink + issuer NAV, with staleness, deviation, quorum and market-hours guards"
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -13,10 +13,12 @@ repository.workspace = true
 cargo_inherit = true
 
 [lib]
-crate-type = ["cdylib"]
+# rlib as well, so credit-market's tests can register this contract natively.
+crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
+moku-types = { path = "../moku-types" }
 soroban-sdk = { workspace = true }
 stellar-access = { workspace = true }
 stellar-macros = { workspace = true }
