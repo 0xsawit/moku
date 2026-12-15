@@ -12,6 +12,7 @@
 
 mod config;
 mod events;
+mod feeds;
 mod hours;
 mod price;
 mod sources;

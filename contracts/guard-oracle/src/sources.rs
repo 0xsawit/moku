@@ -7,6 +7,7 @@
 use moku_types::{Asset, PRICE_DECIMALS};
 use soroban_sdk::Env;
 
+use crate::feeds;
 use crate::storage;
 use crate::types::{SourceCfg, SourceKind, SourceReading, SourceStatus};
 
@@ -24,7 +25,9 @@ pub fn read(e: &Env, asset: &Asset, src: &SourceCfg, now: u64) -> SourceReading 
             Some(p) => Raw::Price(p.price, p.timestamp),
             None => Raw::Missing,
         },
-        SourceKind::Sep40(_) | SourceKind::RedStone(_) | SourceKind::Chainlink(_) => Raw::Failed,
+        SourceKind::Sep40(s) => feeds::read_sep40(e, s),
+        SourceKind::RedStone(s) => feeds::read_redstone(e, s),
+        SourceKind::Chainlink(s) => feeds::read_chainlink(e, s),
     };
 
     match raw {
