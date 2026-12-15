@@ -1,0 +1,767 @@
+# Moku contract interface spec
+
+Status: **v0.3 (2026-12-15)**, interface only, no implementation. Decisions Harun made
+on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
+
+Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
+contract stubs in `contracts/*`, and the verified testnet research in
+`docs/testnet-setup.md` (PR #3): feed contract IDs, decimals, timestamp units and
+SAC flag behaviour come from there.
+
+Toolchain constraints (from PR #1): `soroban-sdk = 28`, OpenZeppelin `stellar-access`,
+`stellar-macros`, `stellar-tokens` 0.8. Every contract keeps OZ `Ownable`
+(`#[only_owner]`); the owner is the **Moku admin** (deployer), never the issuer.
+
+---
+
+## 0. Overview
+
+```
+              publish_nav / publish            ┌──────────────────┐
+  Issuer ──────────────────────────────────────▶   guard-oracle   │◀── Reflector (SEP-40)  ┐ USDC/USD
+  (G...)        register, bond, liquidators     │  median + guards │◀── RedStone, Chainlink ┘ median
+     │  ─────────────────────────────┐          └────────▲─────────┘
+     │                               ▼                   │ safe_price()
+     │                     ┌──────────────────┐          │
+     │  set_authorized /   │  issuer-registry │◀─────────┤ is_liquidator(), risk_params(),
+     │  clawback (SAC)     │ bond, allowlist, │          │ bond_ok(), draw_bond()
+     │                     │ risk params      │          │
+     │                     └──────────────────┘   ┌──────┴───────────┐
+     ├───────────────── settle() ───────────────▶ │  credit-market   │◀── supplier, borrower,
+     │                     ┌──────────────────┐   │ supply / borrow  │    keeper, liquidator
+     │                     │ redemption-queue │◀──│ auction / recon. │
+     │                     │  claims, settle  │──▶│ on_redemption_   │
+     │                     └──────────────────┘   │   settled()      │
+     ▼                                            └──────────────────┘
+  tTBILL SAC (AUTH_REQUIRED | AUTH_REVOCABLE | AUTH_CLAWBACK_ENABLED)      tUSDC SAC (mock)
+```
+
+One isolated market: **tTBILL collateral in, tUSDC debt out, one issuer.**
+
+### Who calls what
+
+| Actor | Contract calls |
+|---|---|
+| Moku admin (owner) | `__constructor`, `set_*` wiring, oracle source config, pause |
+| Issuer | registry `register_issuer`, `post_bond`, `set_liquidator`, `set_risk_params`; oracle `publish_nav`; queue `settle`; SAC `set_authorized`, `clawback` (outside Moku) |
+| Mock publishers | oracle `publish` |
+| Supplier | market `supply`, `withdraw_supply` |
+| Borrower | market `deposit_collateral`, `borrow`, `repay`, `withdraw_collateral` |
+| Anyone / keeper | market `start_auction`, `expire_auction`, `reconcile`, `accrue` |
+| Approved liquidator | market `bid` |
+
+---
+
+## 1. Shared conventions
+
+### Units and fixed point
+
+| Quantity | Type | Scale |
+|---|---|---|
+| Token amounts (tTBILL, tUSDC) | `i128` | 7 decimals (classic assets) |
+| Prices (USD per 1 whole token) | `i128` | **14 decimals** (same as Reflector; `decimals() = 14`). Every source is normalized to this before the median: Reflector 14 dp `i128`, RedStone 8 dp `U256` (x 1e6), Chainlink asked for 14 dp (18 for NAV feeds, then / 1e4) |
+| Source timestamps | `u64` | normalized to **seconds**; RedStone `package_timestamp` is in ms (/ 1000) |
+| Ratios (LTV, threshold, haircut, fees) | `u32` | basis points, 10_000 = 100% |
+| Interest index | `i128` | 1e12 ("RAY12"), starts at 1e12 |
+| Timestamps | `u64` | seconds, `env.ledger().timestamp()` |
+
+Rounding: always **against the user** (debt rounds up, collateral value / shares
+out round down).
+
+### Shared types (crate `moku-types`, proposed new workspace crate)
+
+```rust
+// SEP-40 compatible
+#[contracttype] pub enum Asset { Stellar(Address), Other(Symbol) }
+#[contracttype] pub struct PriceData { pub price: i128, pub timestamp: u64 }
+
+#[contracttype] pub struct RiskParams {
+    pub max_ltv_bps: u32,              // 7000
+    pub liq_threshold_bps: u32,        // 8000
+    pub close_factor_bps: u32,         // 5000
+    pub max_bonus_bps: u32,            // 500
+    pub auction_window_secs: u64,      // 1800 (demo 120)
+    pub redemption_fee_bps: u32,       // 50
+    pub settle_deadline_secs: u64,     // 259_200 = 3 days (demo 300)
+    pub borrow_cap: i128,              // 100_000e7 (demo 10_000e7)
+    pub min_bond: i128,                // 50_000e7 (demo 5_000e7) (default; PRD marks it "proposed")
+}
+```
+
+### Storage tiers
+
+- **instance**: config and small singletons (addresses, params, totals).
+- **persistent**: per-user / per-id records (positions, supplier shares, claims, liquidators).
+- **temporary**: not used (nothing may expire silently).
+
+Every persistent write bumps TTL (`extend_ttl`) to ~30 days; instance TTL is bumped on
+every call.
+
+### Events
+
+Soroban events with `#[contractevent]` (SDK 28). Topic 0 = event name (`Symbol`),
+topic 1 = main address/id when present, data = struct. Listed per contract below.
+
+---
+
+## 2. guard-oracle
+
+Purpose: return a manipulation-resistant USD price per asset, or **refuse**.
+Implements the SEP-40 read interface so Blend (stretch) or any SEP-40 consumer can use it.
+
+### Config types
+
+```rust
+#[contracttype] pub enum SourceKind {
+    // Reflector v7: lastprice(Asset) -> Option<PriceData>, 14 dp, seconds, 300 s resolution.
+    // No twap() in v7; we only use lastprice (TWAP from prices() is a stretch).
+    Sep40    { contract: Address, asset: Asset },               // asset = Other("USDC")
+    // RedStone multi-feed adapter: read_price_data_for_feed(String) ->
+    // { price: U256 (8 dp), package_timestamp: u64 (ms), write_timestamp: u64 (ms) }
+    RedStone { adapter: Address, feed_id: String },             // "USDC"
+    // Chainlink proxy: latest_round(data_id, decimals) -> Result<Round{answer: I256, round_id, timestamp (s)}, ProxyReadError>
+    Chainlink{ proxy: Address, data_id: BytesN<32>, decimals: u32 },
+    Push     { publisher: Address, is_nav: bool },              // issuer NAV + mock publishers
+}
+
+// max age is per source, because testnet heartbeats differ a lot (see table below)
+#[contracttype] pub struct SourceCfg { pub id: u32, pub kind: SourceKind, pub max_age_secs: u64 }
+
+#[contracttype] pub struct AssetCfg {
+    pub sources: Vec<SourceCfg>,
+    pub quorum: u32,               // 2
+    pub max_deviation_bps: u32,    // 200
+    pub closed_haircut_bps: u32,   // 200
+    pub hours: Option<MarketHours>,// None = always open (USDC)
+    pub quote: Option<Asset>,      // tTBILL: Some(USDC) -> price returned in USDC, see below
+}
+
+#[contracttype] pub struct MarketHours {
+    pub open_secs_utc: u32,   // seconds after 00:00 UTC, e.g. 13:30 = 48_600
+    pub close_secs_utc: u32,  // e.g. 20:00 = 72_000
+    pub weekdays_mask: u8,    // bit0 = Monday ... 0b0001_1111 = Mon-Fri
+    pub force_closed: bool,   // issuer switch for holidays / incidents
+}
+
+#[contracttype] pub struct SourceReading {
+    pub id: u32, pub price: Option<i128>, pub timestamp: u64,
+    pub status: SourceStatus,               // Used | Stale | Deviant | Missing | Error
+}
+#[contracttype] pub struct PriceDetail {
+    pub price: i128, pub timestamp: u64, pub market_open: bool,
+    pub used: u32, pub readings: Vec<SourceReading>,
+}
+```
+
+Which sources per asset. No public oracle prices tTBILL (it is our own asset), so the
+**median of real feeds applies to USDC/USD**, and tTBILL/USD comes from the issuer NAV
+plus two mock publishers that act as independent checks:
+
+| Asset | Sources (testnet IDs in `docs/testnet-setup.md`) | Max age per source | Quorum |
+|---|---|---|---|
+| USDC/USD (debt asset; tUSDC is priced as USDC) | Reflector CEX/DEX `Other("USDC")`, RedStone adapter `"USDC"`, Chainlink USDC/USD `data_id 01a80ff2…` | Reflector 15 min, RedStone 24 h, Chainlink 24 h (decided) | 2 of 3 |
+| tTBILL/USD | issuer NAV (Push, `is_nav`) + mock publisher A + mock publisher B | NAV 26 h open / 96 h closed (decided), mocks same | 2 of 3 |
+
+Why per-source ages: on testnet only Reflector updates every 5 min; RedStone and
+Chainlink stablecoin feeds were 1.5 h to 16 h old when checked. One global 15 min limit
+would make the USDC quorum fail most of the time.
+
+Collateral price used by credit-market: `tTBILL_in_USDC = tTBILL_usd * 1e14 / USDC_usd`.
+`AssetCfg.quote = Some(USDC)` tells `safe_price` to do this division, so the market gets
+one number. If the USDC median fails quorum, the tTBILL price fails too.
+
+Optional pitch extra (not needed for the milestone): Chainlink testnet has a real
+tokenized-fund NAV feed (USPC NAV, `data_id 016e0640…`, 18 dp min). It could be shown on
+the Oracle monitor as "this is the shape of data Moku's NAV path consumes".
+
+### Storage
+
+| Key | Tier | Value |
+|---|---|---|
+| `Owner` (OZ) | instance | Moku admin |
+| `AssetCfg(Asset)` | persistent | `AssetCfg` |
+| `AssetAdmin(Asset)` | persistent | `Address` allowed to change hours / NAV publisher (the issuer) |
+| `Pushed(Asset, u32 source_id)` | persistent | `PriceData` |
+| `Assets` | instance | `Vec<Asset>` |
+
+### Functions
+
+```rust
+fn __constructor(e, owner: Address);
+
+// --- admin (only_owner) ---
+fn set_asset(e, asset: Asset, cfg: AssetCfg, asset_admin: Address);
+fn remove_asset(e, asset: Asset);
+
+// --- asset admin (issuer) ---
+fn set_market_hours(e, asset: Asset, hours: MarketHours);       // asset_admin.require_auth()
+fn set_force_closed(e, asset: Asset, closed: bool);              // asset_admin.require_auth()
+fn set_publisher(e, asset: Asset, source_id: u32, publisher: Address);
+
+// --- publishers ---
+fn publish(e, publisher: Address, asset: Asset, source_id: u32, price: i128, timestamp: u64);
+//   publisher.require_auth(); timestamp <= now and > last pushed; price > 0
+// NAV is just `publish` on the source flagged is_nav (no separate fn needed).
+
+// --- reads used by credit-market ---
+fn safe_price(e, asset: Asset) -> Result<PriceData, OracleError>;
+fn price_detail(e, asset: Asset) -> PriceDetail;   // never errors; for the Oracle monitor UI
+fn is_market_open(e, asset: Asset) -> bool;
+
+// --- SEP-40 surface (thin wrappers) ---
+fn base(e) -> Asset;                  // Asset::Other("USD")
+fn assets(e) -> Vec<Asset>;
+fn decimals(e) -> u32;                // 14
+fn resolution(e) -> u32;              // 300
+fn lastprice(e, asset: Asset) -> Option<PriceData>;   // = safe_price().ok()
+fn price(e, asset: Asset, timestamp: u64) -> Option<PriceData>;  // None (no history kept)
+```
+
+### `safe_price` algorithm
+
+1. Load `AssetCfg`.
+2. Read every source with the `try_*` client call; mark `Missing` / `Error` (SEP-40 `None`,
+   Chainlink `ProxyReadError`, call trapped), normalize to 14 dp and seconds, then mark
+   `Stale` (`now - ts > source.max_age_secs`).
+3. If market **closed** (`hours` set and outside window, or `force_closed`):
+   take the latest NAV reading, require age <= 96 h (closed NAV max age, decided),
+   return `nav * (10_000 - closed_haircut_bps) / 10_000`. No quorum needed.
+4. If open: median of fresh readings; drop readings with
+   `|p - median| * 10_000 / median > max_deviation_bps` (`Deviant`); recompute median
+   of the rest.
+5. `used < quorum` → `Err(QuorumNotMet)`. Otherwise median, timestamp = oldest used.
+6. If `quote` is set, divide by `safe_price(quote)` (USDC median) as above.
+
+Cross-contract calls use `try_` client variants so one broken feed can't revert the oracle.
+
+### Events
+
+| Event | Topics | Data |
+|---|---|---|
+| `price_pushed` | asset, source_id | price, timestamp |
+| `asset_set` | asset | cfg |
+| `hours_set` | asset | MarketHours |
+
+### Errors (`OracleError`, `#[contracterror]`)
+
+| Code | Name |
+|---|---|
+| 1 | `AssetNotSupported` |
+| 2 | `QuorumNotMet` |
+| 3 | `NavStale` |
+| 4 | `NotPublisher` |
+| 5 | `InvalidPrice` |
+| 6 | `TimestampInFuture` |
+| 7 | `TimestampNotIncreasing` |
+| 8 | `UnknownSource` |
+
+---
+
+## 3. issuer-registry
+
+Purpose: what the issuer controls (allowlisted liquidators, risk params, redemption
+queue), and the issuer's **USDC bond** that repays debt after a clawback.
+
+### Types
+
+```rust
+#[contracttype] pub struct IssuerInfo {
+    pub issuer: Address,           // classic issuer account G... (signs)
+    pub asset: Address,            // tTBILL SAC address
+    pub name: String,
+    pub redemption_queue: Address,
+    pub active: bool,
+}
+```
+
+### Storage
+
+| Key | Tier | Value |
+|---|---|---|
+| `Owner` (OZ) | instance | Moku admin |
+| `BondToken` | instance | tUSDC SAC |
+| `Issuer(Address asset)` | persistent | `IssuerInfo` |
+| `Bond(Address asset)` | persistent | `i128` |
+| `Params(Address asset)` | persistent | `RiskParams` |
+| `Liquidator(Address asset, Address who)` | persistent | `bool` |
+| `Market(Address asset)` | persistent | `Address` credit-market allowed to draw the bond |
+
+Keyed by **collateral asset**, so one registry can serve many issuers later.
+
+### Functions
+
+```rust
+fn __constructor(e, owner: Address, bond_token: Address);
+
+// --- admin ---
+fn set_market(e, asset: Address, market: Address);          // only_owner
+fn set_active(e, asset: Address, active: bool);             // only_owner (kill switch)
+
+// --- issuer ---
+fn register_issuer(e, issuer: Address, asset: Address, name: String,
+                   redemption_queue: Address, params: RiskParams, bond: i128);
+//   issuer.require_auth(); checks issuer == StellarAssetClient(asset).admin()
+//   (SAC admin defaults to the classic issuer; if the issuer later hands the admin role
+//   to a contract with set_admin, register with that address instead)
+//   transfers `bond` tUSDC issuer -> registry; bond >= params.min_bond
+fn post_bond(e, asset: Address, amount: i128);              // top up; issuer only (default)
+fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond
+fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges; LTV/threshold may only go down
+fn admin_set_risk_params(e, asset: Address, params: RiskParams); // only_owner; may raise LTV/threshold
+fn set_liquidator(e, asset: Address, who: Address, allowed: bool); // issuer
+fn set_redemption_queue(e, asset: Address, queue: Address); // issuer
+
+// --- market-only ---
+fn draw_bond(e, caller: Address, asset: Address, amount: i128, to: Address) -> i128;
+//   caller.require_auth() where caller is Market(asset) or IssuerInfo.redemption_queue
+//   (queue needs it for force_settle); pays min(amount, bond); returns paid amount
+
+// --- views ---
+fn issuer_info(e, asset: Address) -> IssuerInfo;
+fn risk_params(e, asset: Address) -> RiskParams;
+fn is_liquidator(e, asset: Address, who: Address) -> bool;
+fn bond_balance(e, asset: Address) -> i128;
+fn bond_ok(e, asset: Address) -> bool;                      // active && bond >= min_bond
+```
+
+Param validation in `set_risk_params`: `max_ltv < liq_threshold <= 9500`,
+`close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window >= 60`,
+`redemption_fee <= 500`. Decided 2026-12-15: the issuer may only **lower**
+`max_ltv_bps` and `liq_threshold_bps` (`ParamIncreaseNeedsAdmin` otherwise); raising
+them goes through `admin_set_risk_params` (only_owner). Other fields stay issuer-set
+within the ranges above.
+
+### Events
+
+| Event | Topics | Data |
+|---|---|---|
+| `issuer_registered` | asset, issuer | name, bond |
+| `bond_posted` | asset | amount, new_balance |
+| `bond_withdrawn` | asset | amount, new_balance |
+| `bond_drawn` | asset, to | amount, new_balance |
+| `liquidator_set` | asset, who | allowed |
+| `params_set` | asset | RiskParams |
+
+### Errors (`RegistryError`)
+
+| Code | Name |
+|---|---|
+| 1 | `AlreadyRegistered` |
+| 2 | `NotRegistered` |
+| 3 | `NotAssetIssuer` |
+| 4 | `BondBelowMinimum` |
+| 5 | `InvalidParams` |
+| 6 | `NotMarket` |
+| 7 | `InsufficientBond` |
+| 8 | `IssuerInactive` |
+| 9 | `ParamIncreaseNeedsAdmin` |
+
+---
+
+## 4. credit-market
+
+Purpose: isolated lending vault. Suppliers lend tUSDC, borrowers lock tTBILL and borrow
+tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
+
+### Types
+
+```rust
+#[contracttype] pub enum PositionStatus {
+    Active,
+    InAuction,       // auction running
+    InRedemption,    // collateral sent to queue, waiting for issuer settle
+    Impaired,        // frozen or clawed back; normal actions blocked
+    Closed,
+}
+
+#[contracttype] pub struct Position {
+    pub collateral: i128,        // tTBILL booked for this borrower
+    pub debt_shares: i128,       // debt = debt_shares * borrow_index / 1e12
+    pub status: PositionStatus,
+    pub frozen: bool,            // issuer freeze flag (per position, not SAC)
+}
+
+#[contracttype] pub struct Auction {
+    pub start: u64,
+    pub end: u64,                  // start + auction_window
+    pub max_repay: i128,           // close_factor * debt at start
+    pub repaid: i128,
+}
+
+#[contracttype] pub struct MarketState {
+    // supply shares = mkUSDC total_supply (OZ fungible storage), not duplicated here
+    pub total_debt_shares: i128,
+    pub borrow_index: i128,        // 1e12
+    pub cash: i128,                // tUSDC held for lending
+    pub reserves: i128,
+    pub booked_collateral: i128,   // sum of Position.collateral
+    pub last_accrual: u64,
+}
+
+#[contracttype] pub struct RateModel {   // kinked utilization curve (values decided 2026-12-15)
+    pub base_bps: u32,           // 100   -> 1% borrow APR at 0% utilization
+    pub slope1_bps: u32,         // 600   -> 7% at the kink
+    pub kink_bps: u32,           // 8000  -> 80% utilization
+    pub slope2_bps: u32,         // 5300  -> 60% at 100% utilization
+    pub reserve_factor_bps: u32, // 1000  -> 10% of interest to reserves
+}
+// borrow_apr(u) = base + slope1 * min(u, kink) / kink
+//               + slope2 * max(u - kink, 0) / (10_000 - kink)
+// supply_apr(u) = borrow_apr(u) * u / 10_000 * (10_000 - reserve_factor) / 10_000
+// per-second accrual: borrow_index *= 1 + borrow_apr / 10_000 / 31_536_000 (linear per accrual)
+
+#[contracttype] pub struct Account {   // view for UI
+    pub collateral: i128, pub debt: i128,
+    pub collateral_value: i128, pub borrow_limit: i128,
+    pub health_factor: i128,          // 1e7 scale, i128::MAX if no debt
+    pub liquidation_price: i128,      // 14 decimals
+    pub status: PositionStatus,
+}
+```
+
+### Storage
+
+| Key | Tier | Value |
+|---|---|---|
+| `Owner` (OZ) | instance | Moku admin |
+| `Config` | instance | collateral SAC, debt SAC, oracle, registry, redemption queue, `RateModel` |
+| `State` | instance | `MarketState` |
+| `Paused` | instance | `bool` |
+| `Position(Address)` | persistent | `Position` |
+| OZ fungible keys (balances, allowances, total supply, metadata) | persistent / instance | mkUSDC share token, managed by `stellar-tokens` |
+| `Auction(Address borrower)` | persistent | `Auction` |
+| `RedemptionClaim(u64 claim_id)` | persistent | `Address` borrower |
+
+Risk params are **not** copied; they are read from `registry.risk_params(collateral)`
+on each call (one extra cross-call, keeps the issuer the source of truth).
+
+### Functions
+
+```rust
+fn __constructor(e, owner: Address, collateral: Address, debt: Address,
+                 oracle: Address, registry: Address, rate: RateModel);
+
+// --- admin ---
+fn set_rate_model(e, rate: RateModel);    // only_owner
+fn set_paused(e, paused: bool);           // only_owner, blocks supply/borrow only
+fn claim_reserves(e, to: Address, amount: i128);
+
+// --- supplier ---
+fn supply(e, from: Address, amount: i128) -> i128;           // mints mkUSDC shares to `from`, returns shares
+fn withdraw_supply(e, to: Address, shares: i128) -> i128;    // burns `to`'s mkUSDC, returns tUSDC; limited by cash
+fn share_price(e) -> i128;                                   // tUSDC per 1 mkUSDC, 1e12 scale
+
+// --- mkUSDC share token (OZ stellar-tokens FungibleToken, decided 2026-12-15) ---
+// The market contract IS the share token (like ERC-4626): name "Moku tUSDC Supply",
+// symbol "mkUSDC", 7 decimals. Exposes the standard SEP-41 surface through
+// #[contractimpl(contracttrait)] impl FungibleToken: total_supply, balance, transfer,
+// transfer_from, approve, allowance, decimals, name, symbol.
+// Shares are freely transferable; mint/burn only inside supply/withdraw_supply.
+// share_price = (cash + total_debt - reserves) * 1e12 / total_supply  (1e12 when supply is 0)
+// First-deposit inflation guard: mint 1_000 dead shares to the contract on the first supply.
+
+// --- borrower ---
+fn deposit_collateral(e, from: Address, amount: i128);
+fn withdraw_collateral(e, to: Address, amount: i128);        // HF must stay >= 1 after
+fn borrow(e, borrower: Address, amount: i128);
+fn repay(e, from: Address, on_behalf: Address, amount: i128) -> i128; // returns repaid (capped at debt)
+
+// --- liquidation (anyone triggers, allowlist buys) ---
+fn start_auction(e, borrower: Address);        // anyone; requires HF < 1
+fn current_bonus_bps(e, borrower: Address) -> u32;
+fn bid(e, liquidator: Address, borrower: Address, repay: i128) -> i128; // returns tTBILL out
+fn expire_auction(e, borrower: Address) -> u64; // anyone; after end; returns claim_id
+
+// --- redemption callback ---
+fn on_redemption_settled(e, claim_id: u64, usdc_amount: i128);   // queue.require_auth()
+
+// --- circuit breaker ---
+fn set_position_frozen(e, borrower: Address, frozen: bool);
+//   registry.issuer_info(collateral).issuer.require_auth(); emits position_frozen
+fn reconcile(e, borrower: Address);           // anyone; see below
+
+// --- keeper / views ---
+fn accrue(e);
+fn account(e, who: Address) -> Account;
+fn state(e) -> MarketState;
+fn utilization_bps(e) -> u32;
+fn rates(e) -> (u32, u32);                     // (borrow APR bps, supply APR bps)
+fn auction(e, borrower: Address) -> Option<Auction>;
+```
+
+### Guards applied by every state-changing function
+
+1. `accrue()` first (updates `borrow_index`, `reserves`).
+2. **Circuit breaker**: a borrower counts as frozen when `position.frozen == true`
+   (issuer flag inside the market, see `set_position_frozen`) **or**
+   `collateral_sac.authorized(borrower) == false` (SAC freeze of the borrower's own
+   account). Frozen borrowers can't borrow, withdraw, or be auctioned (`AccountFrozen`).
+   `collateral_sac.authorized(market) == false` means the issuer froze the whole market
+   at SAC level, which locks **all** tTBILL inside (the market can't send it), so every
+   collateral-moving call reverts `MarketFrozen`. This is an emergency switch only; the
+   normal tool is the per-position flag. Exceptions: `repay` is always allowed (paying
+   debt is never bad); `reconcile` and `on_redemption_settled` skip the checks.
+   Also verified on testnet: transfers into an unauthorized contract fail with SAC
+   error `#11`, so `deposit_collateral` checks `authorized(market)` and
+   `authorized(borrower)` first and returns a clear Moku error instead.
+3. `registry.bond_ok(collateral)` required for `deposit_collateral` and `borrow`
+   (PRD: "no new tTBILL collateral until the issuer tops up").
+4. Price via `oracle.safe_price(Stellar(collateral))`; if it errors, `borrow`,
+   `withdraw_collateral`, `start_auction`, `bid` revert with `OracleUnavailable`.
+   `repay`, `deposit_collateral`, `supply` don't need a price.
+5. Status gate: only `Active` positions can borrow / withdraw; `InAuction` can only be
+   repaid or bid on; `InRedemption` / `Impaired` only by their own flows.
+
+### Formulas
+
+```
+collateral_value = collateral * price / 1e14                    (tUSDC, 7 dp)
+borrow_limit     = collateral_value * max_ltv_bps / 10_000
+HF               = collateral_value * liq_threshold_bps / 10_000 * 1e7 / debt
+liquidation_px   = debt * 1e14 * 10_000 / (collateral * liq_threshold_bps)
+bonus_bps(t)     = max_bonus_bps * min(t - start, window) / window     (linear 0 -> 5%)
+tTBILL out (bid) = repay * (10_000 + bonus_bps) / 10_000 * 1e14 / price
+```
+
+`bid` rules: `liquidator.require_auth()`; `registry.is_liquidator(collateral, liquidator)`
+(`NotApprovedLiquidator`); `collateral_sac.authorized(liquidator)` (otherwise the SAC
+transfer would fail anyway, checked first for a clean error); `repay <= max_repay - repaid`;
+tTBILL out capped at position collateral. Auction closes when `repaid == max_repay`
+or HF >= 1 after the bid → status back to `Active`.
+
+`expire_auction`: after `end`, still HF < 1 and `repaid < max_repay`. Moves **all** of the
+borrower's collateral to `redemption_queue.enqueue(...)`, freezes the debt amount
+(no more interest), status `InRedemption`. Default: all collateral, not only the unfilled part;
+any surplus after settle goes back to the borrower.
+
+`on_redemption_settled(claim_id, usdc)`: repay debt from `usdc`; surplus → borrower;
+shortfall → `registry.draw_bond(...)` (decided), and only what the bond can't cover is bad debt; status `Closed`.
+
+### `reconcile(borrower)` and clawback attribution  (decided 2026-12-15: option A)
+
+Collateral of all borrowers sits in **one** market balance, so a clawback from the
+market address does not say *whose* tTBILL was taken. Detection is easy
+(`sac.balance(market) < booked_collateral`), attribution is not. Options:
+
+- **A. Freeze-first rule (chosen by Harun, 2026-12-15).** `reconcile(borrower)` is valid only when the
+  borrower is frozen (`position.frozen` or SAC `authorized(borrower) == false`) and a
+  shortfall exists. (Clawback from the market works even while frozen, verified on
+  testnet, so the issuer flow is: freeze position, clawback from market, anyone reconciles.) Shortfall is attributed to
+  that frozen borrower: `taken = min(shortfall, position.collateral)`. No extra issuer
+  call; matches demo C (freeze, then clawback, then reconcile).
+- **B. Issuer declares.** Issuer calls `registry.declare_clawback(asset, borrower, amount)`
+  in the same tx as the SAC clawback; `reconcile` trusts the declaration.
+- **C. Per-borrower escrow contract.** Each borrower's collateral in its own sub-account
+  contract; clawback targets it directly. Exact, but more contracts and deploy cost.
+
+After attribution (any option): `debt_to_cover = debt`, `paid = registry.draw_bond(market, collateral,
+debt_to_cover, market)`, remaining collateral (if partial clawback) returned to the
+borrower when unfrozen (default), `booked_collateral -= taken`, status `Impaired` → `Closed`
+when fully covered. If bond can't cover: remaining debt becomes bad debt
+(`BadDebt` event) and `bond_ok` turns false, blocking new borrows.
+
+### Cross-contract calls
+
+| From → To | Call | When |
+|---|---|---|
+| market → oracle | `safe_price(Stellar(tTBILL))` | borrow, withdraw, auction, bid, views |
+| market → registry | `risk_params`, `bond_ok`, `is_liquidator`, `draw_bond` | most calls / bid / reconcile |
+| market → tTBILL SAC | `authorized`, `balance`, `transfer` | guards, reconcile, move collateral |
+| market → tUSDC SAC | `transfer` | supply, withdraw, borrow, repay, bid |
+| market → queue | `enqueue` | expire_auction |
+| queue → market | `on_redemption_settled` | issuer settle |
+| registry → tUSDC SAC | `transfer` | bond in/out |
+| oracle → Reflector / RedStone / Chainlink | `try_lastprice` / `try_read_price_data_for_feed` / `try_latest_round` | safe_price (USDC) |
+
+### Events
+
+| Event | Topics | Data |
+|---|---|---|
+| `supply` | from | amount, shares |
+| `withdraw_supply` | to | amount, shares |
+| `collateral_in` | borrower | amount |
+| `collateral_out` | borrower | amount |
+| `borrow` | borrower | amount, debt_after, hf_after |
+| `repay` | borrower, payer | amount, debt_after |
+| `auction_started` | borrower, caller | debt, max_repay, end |
+| `bid` | borrower, liquidator | repay, collateral_out, bonus_bps |
+| `auction_closed` | borrower | repaid_total |
+| `sent_to_redemption` | borrower | collateral, debt, claim_id |
+| `redemption_settled` | borrower | usdc, surplus, shortfall |
+| `position_frozen` | borrower | frozen |
+| `clawback_detected` | borrower | taken, debt_covered_by_bond |
+| `bad_debt` | borrower | amount |
+| `accrued` | | borrow_index, reserves |
+
+### Errors (`MarketError`)
+
+| Code | Name |
+|---|---|
+| 1 | `Paused` |
+| 2 | `InvalidAmount` |
+| 3 | `MarketFrozen` (market address deauthorized on tTBILL) |
+| 4 | `AccountFrozen` |
+| 5 | `BondInsufficient` |
+| 6 | `OracleUnavailable` |
+| 7 | `ExceedsBorrowLimit` |
+| 8 | `BorrowCapReached` |
+| 9 | `InsufficientLiquidity` |
+| 10 | `HealthFactorTooLow` (withdraw would make HF < 1) |
+| 11 | `PositionHealthy` (start_auction on HF >= 1) |
+| 12 | `AuctionActive` |
+| 13 | `NoAuction` |
+| 14 | `AuctionNotEnded` |
+| 15 | `NotApprovedLiquidator` |
+| 16 | `LiquidatorNotAuthorized` (SAC) |
+| 17 | `RepayExceedsCloseFactor` |
+| 18 | `WrongStatus` |
+| 19 | `NoShortfall` |
+| 20 | `BorrowerNotFrozen` (reconcile option A) |
+| 21 | `NotQueue` |
+| 22 | `UnknownClaim` |
+
+---
+
+## 5. redemption-queue
+
+Purpose: hold collateral that no approved liquidator bought, until the issuer buys it
+back in USDC at NAV minus fee.
+
+### Types
+
+```rust
+#[contracttype] pub enum ClaimStatus { Pending, Settled }
+#[contracttype] pub struct Claim {
+    pub id: u64,
+    pub market: Address,        // beneficiary contract
+    pub borrower: Address,      // for display
+    pub asset: Address,         // tTBILL
+    pub amount: i128,           // tTBILL
+    pub created: u64,
+    pub status: ClaimStatus,
+    pub paid: i128,             // tUSDC paid at settle
+    pub forced: bool,           // true when paid from the bond via force_settle
+}
+```
+
+### Storage
+
+| Key | Tier | Value |
+|---|---|---|
+| `Owner` (OZ) | instance | Moku admin |
+| `Registry`, `Oracle`, `PayToken` | instance | addresses |
+| `NextId` | instance | `u64` |
+| `Claim(u64)` | persistent | `Claim` |
+| `AllowedMarket(Address)` | persistent | `bool` |
+
+### Functions
+
+```rust
+fn __constructor(e, owner: Address, registry: Address, oracle: Address, pay_token: Address);
+fn set_market(e, market: Address, allowed: bool);     // only_owner
+
+fn enqueue(e, market: Address, borrower: Address, asset: Address, amount: i128) -> u64;
+//   market.require_auth() and AllowedMarket; tTBILL already transferred in by market
+fn quote(e, claim_id: u64) -> i128;
+//   amount * NAV * (10_000 - redemption_fee_bps) / 10_000; NAV from oracle
+//   uses the latest issuer NAV reading in USD (redemption is at NAV, no closed-market haircut)
+fn settle(e, claim_id: u64);
+//   issuer (registry.issuer_info(asset).issuer).require_auth()
+//   pays quote() tUSDC issuer -> market, tTBILL queue -> issuer,
+//   calls market.on_redemption_settled(claim_id, paid)
+fn force_settle(e, claim_id: u64);
+//   anyone; requires now >= claim.created + settle_deadline_secs and status Pending
+//   paid = registry.draw_bond(queue, asset, quote(), market)  (may be < quote if bond is short)
+//   tTBILL queue -> issuer (the issuer paid through its bond, so it gets the collateral)
+//   calls market.on_redemption_settled(claim_id, paid); status Settled, forced = true
+fn claim(e, claim_id: u64) -> Claim;
+fn pending(e, asset: Address) -> Vec<u64>;            // small list, fine for demo
+```
+
+Decided 2026-12-15: if the issuer doesn't settle before `settle_deadline_secs`
+(3 days, demo 5 min), anyone calls `force_settle` and the issuer bond pays. Suppliers
+never wait on the issuer forever.
+
+### Events
+
+| Event | Topics | Data |
+|---|---|---|
+| `enqueued` | claim_id, market | borrower, amount |
+| `settled` | claim_id | paid, nav, forced |
+
+### Errors (`QueueError`)
+
+| Code | Name |
+|---|---|
+| 1 | `NotMarket` |
+| 2 | `UnknownClaim` |
+| 3 | `AlreadySettled` |
+| 4 | `NavUnavailable` |
+| 5 | `NotIssuer` |
+| 6 | `DeadlineNotReached` |
+
+---
+
+## 6. Borrow happy path (Dec 20 milestone)
+
+Setup (once, scripted):
+
+1. Issuer creates tTBILL with `AUTH_REQUIRED | AUTH_REVOCABLE | AUTH_CLAWBACK_ENABLED`, deploys its SAC. Admin mints tUSDC (mock SAC).
+2. Admin deploys oracle, registry, queue, market (constructor args wire them together),
+   `registry.set_market(tTBILL, market)`, `queue.set_market(market, true)`.
+3. Admin `oracle.set_asset(USDC, {Reflector, RedStone, Chainlink, quorum 2})`;
+   `oracle.set_asset(tTBILL, {NAV + 2 mock publishers, quorum 2, quote: USDC}, issuer)`.
+4. Issuer `registry.register_issuer(..., bond = 5_000 tUSDC)`.
+5. Issuer SAC `set_authorized(market, true)`, `set_authorized(queue, true)`, and for
+   every allowlisted liquidator; borrower opens a trustline and is authorized; issuer
+   pays tTBILL to the borrower. (Order and CLI commands: `docs/testnet-setup.md` §2.)
+6. Supplier `market.supply(10_000 tUSDC)`.
+7. Issuer and mock publishers `oracle.publish(tTBILL, ...)` (NAV ~= 1.00).
+
+Borrow:
+
+```
+Borrower            credit-market              tTBILL SAC      registry        guard-oracle      tUSDC SAC
+   │ deposit_collateral(1000)                       │               │                │               │
+   │──────────────────▶│ accrue()                    │               │                │               │
+   │                   │ authorized(market/borrower)▶│               │                │               │
+   │                   │ bond_ok(tTBILL) ───────────────────────────▶│                │               │
+   │                   │ transfer(borrower→market) ▶│               │                │               │
+   │                   │ emit collateral_in          │               │                │               │
+   │ borrow(700)       │                             │               │                │               │
+   │──────────────────▶│ accrue(); auth checks ─────▶│               │                │               │
+   │                   │ risk_params(tTBILL) ───────────────────────▶│                │               │
+   │                   │ safe_price(tTBILL) ────────────────────────────────────────▶│ median/quorum │
+   │                   │ check 700 <= 1000*px*70%, cap, cash          │                │               │
+   │                   │ mint debt shares                                                              │
+   │                   │ transfer(market→borrower, 700) ─────────────────────────────────────────────▶│
+   │                   │ emit borrow(hf=1.14)                                                          │
+```
+
+Done = both tx hashes on stellar.expert, `account(borrower)` shows debt 700, HF 1.14.
+
+Minimum code needed for the milestone: oracle `set_asset` / `publish` / `safe_price`
+(Push sources + Reflector for USDC; RedStone and Chainlink adapters can follow), registry `register_issuer` / `risk_params` / `bond_ok`, market
+`supply` / `deposit_collateral` / `borrow` / `repay` / `account`. Auction, queue,
+reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
+
+---
+
+## 7. Decisions (summary)
+
+Rows without **Decided** are defaults; change them in review if needed.
+
+| # | Topic | Choice |
+|---|---|---|
+| 1 | Clawback attribution in `reconcile` | **Decided:** option A, freeze-first rule |
+| 2 | Supplier position | **Decided:** OZ `stellar-tokens` fungible share token "mkUSDC"; credit-market is the token (needs `stellar-tokens` in its Cargo.toml) |
+| 3 | Interest curve values | **Decided:** 1% at 0%, 7% at 80% kink, 60% at 100%, reserve 10% (app design's 100% point of 20% must change to 60%) |
+| 4 | NAV age while market closed | **Decided:** 96 h closed, 26 h open (26 h alone fails every weekend; Fri close to Mon open is ~65 h) |
+| 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but no public feed prices tTBILL) |
+| 6 | USDC feed max age | **Decided:** per source: Reflector 15 min, RedStone and Chainlink 24 h (PRD's single 15 min would fail quorum on testnet) |
+| 7 | Redemption: all collateral or only unfilled part | All collateral (simpler); surplus returned to borrower |
+| 8 | Redemption shortfall | **Decided:** drawn from issuer bond |
+| 9 | Issuer never settles | **Decided:** `force_settle` from bond after deadline |
+| 10 | Issuer changing risk params with open loans | **Decided:** issuer may only lower LTV / threshold; raising needs admin |
+| 11 | Bond minimum | 50,000 (demo 5,000), still marked "proposed" in the PRD |
+| 12 | Shared types crate | New `contracts/moku-types` lib crate (not a contract) |
