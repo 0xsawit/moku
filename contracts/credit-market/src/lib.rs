@@ -24,7 +24,8 @@ use moku_types::{
     math::{mul_div_ceil, mul_div_floor},
 };
 use soroban_sdk::{
-    Address, Env, MuxedAddress, String, contract, contractimpl, panic_with_error, token::TokenClient,
+    Address, Env, MuxedAddress, String, contract, contractimpl, panic_with_error,
+    token::TokenClient,
 };
 use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
@@ -69,7 +70,15 @@ impl CreditMarket {
         if let Err(err) = interest::validate(&rate) {
             panic_with_error!(e, err);
         }
-        storage::set_config(e, &Config { collateral, debt, oracle, registry });
+        storage::set_config(
+            e,
+            &Config {
+                collateral,
+                debt,
+                oracle,
+                registry,
+            },
+        );
         storage::set_rate(e, &rate);
         storage::set_state(
             e,
@@ -147,12 +156,17 @@ impl CreditMarket {
             return Err(MarketError::InvalidAmount);
         }
 
-        Self::debt_token(e).transfer(&from, &e.current_contract_address(), &amount);
+        Self::debt_token(e).transfer(&from, e.current_contract_address(), &amount);
         s.cash += amount;
         storage::set_state(e, &s);
         total_supply::mint(e, &from, shares);
 
-        Supply { from, amount, shares }.publish(e);
+        Supply {
+            from,
+            amount,
+            shares,
+        }
+        .publish(e);
         Ok(shares)
     }
 
@@ -165,7 +179,11 @@ impl CreditMarket {
         }
         let mut s = Self::accrue_now(e);
 
-        let amount = mul_div_floor(shares, interest::total_assets(&s), total_supply::total_supply(e));
+        let amount = mul_div_floor(
+            shares,
+            interest::total_assets(&s),
+            total_supply::total_supply(e),
+        );
         if amount <= 0 {
             return Err(MarketError::InvalidAmount);
         }
@@ -192,7 +210,11 @@ impl CreditMarket {
         if supply == 0 {
             return INDEX_SCALE;
         }
-        mul_div_floor(interest::total_assets(&Self::current_state(e)), INDEX_SCALE, supply)
+        mul_div_floor(
+            interest::total_assets(&Self::current_state(e)),
+            INDEX_SCALE,
+            supply,
+        )
     }
 
     // ------------------------------------------------------------ borrower: collateral
@@ -216,13 +238,17 @@ impl CreditMarket {
         guards::active(&pos)?;
         guards::bond_ok(e, &cfg)?;
 
-        TokenClient::new(e, &cfg.collateral).transfer(&from, &e.current_contract_address(), &amount);
+        TokenClient::new(e, &cfg.collateral).transfer(&from, e.current_contract_address(), &amount);
         pos.collateral += amount;
         s.booked_collateral += amount;
         storage::set_position(e, &from, &pos);
         storage::set_state(e, &s);
 
-        CollateralIn { borrower: from, amount }.publish(e);
+        CollateralIn {
+            borrower: from,
+            amount,
+        }
+        .publish(e);
         Ok(())
     }
 
@@ -260,7 +286,11 @@ impl CreditMarket {
         storage::set_state(e, &s);
         TokenClient::new(e, &cfg.collateral).transfer(&e.current_contract_address(), &to, &amount);
 
-        CollateralOut { borrower: to, amount }.publish(e);
+        CollateralOut {
+            borrower: to,
+            amount,
+        }
+        .publish(e);
         Ok(())
     }
 
@@ -310,14 +340,25 @@ impl CreditMarket {
 
         let debt_after = health::debt(&pos, &s);
         let hf_after = health::health_factor(value, params.liq_threshold_bps, debt_after);
-        Borrow { borrower, amount, debt_after, hf_after }.publish(e);
+        Borrow {
+            borrower,
+            amount,
+            debt_after,
+            hf_after,
+        }
+        .publish(e);
         Ok(())
     }
 
     /// `from` pays up to `amount` tUSDC of `on_behalf`'s debt; returns what
     /// was repaid (capped at the debt). Never blocked: not by pause, freeze
     /// or a missing oracle price.
-    pub fn repay(e: &Env, from: Address, on_behalf: Address, amount: i128) -> Result<i128, MarketError> {
+    pub fn repay(
+        e: &Env,
+        from: Address,
+        on_behalf: Address,
+        amount: i128,
+    ) -> Result<i128, MarketError> {
         from.require_auth();
         if amount <= 0 {
             return Err(MarketError::InvalidAmount);
@@ -337,7 +378,7 @@ impl CreditMarket {
             mul_div_floor(repaid, INDEX_SCALE, s.borrow_index)
         };
 
-        Self::debt_token(e).transfer(&from, &e.current_contract_address(), &repaid);
+        Self::debt_token(e).transfer(&from, e.current_contract_address(), &repaid);
         pos.debt_shares -= shares;
         s.total_debt_shares -= shares;
         s.cash += repaid;
@@ -345,7 +386,13 @@ impl CreditMarket {
         storage::set_state(e, &s);
 
         let debt_after = health::debt(&pos, &s);
-        Repay { borrower: on_behalf, payer: from, amount: repaid, debt_after }.publish(e);
+        Repay {
+            borrower: on_behalf,
+            payer: from,
+            amount: repaid,
+            debt_after,
+        }
+        .publish(e);
         Ok(repaid)
     }
 
@@ -357,7 +404,10 @@ impl CreditMarket {
     pub fn set_position_frozen(e: &Env, borrower: Address, frozen: bool) {
         storage::bump_instance(e);
         let cfg = storage::config(e);
-        RegistryClient::new(e, &cfg.registry).issuer_info(&cfg.collateral).issuer.require_auth();
+        RegistryClient::new(e, &cfg.registry)
+            .issuer_info(&cfg.collateral)
+            .issuer
+            .require_auth();
         let mut pos = storage::position(e, &borrower);
         pos.frozen = frozen;
         storage::set_position(e, &borrower, &pos);
@@ -443,7 +493,10 @@ impl CreditMarket {
     pub fn rates(e: &Env) -> (u32, u32) {
         let r = storage::rate(e);
         let u = interest::utilization_bps(&Self::current_state(e));
-        (interest::borrow_apr_bps(&r, u), interest::supply_apr_bps(&r, u))
+        (
+            interest::borrow_apr_bps(&r, u),
+            interest::supply_apr_bps(&r, u),
+        )
     }
 }
 
@@ -455,7 +508,11 @@ impl CreditMarket {
     }
 
     fn current_state(e: &Env) -> MarketState {
-        interest::accrued(&storage::state(e), &storage::rate(e), e.ledger().timestamp())
+        interest::accrued(
+            &storage::state(e),
+            &storage::rate(e),
+            e.ledger().timestamp(),
+        )
     }
 
     /// Accrue, store and return the fresh state.
@@ -466,7 +523,11 @@ impl CreditMarket {
         if s != before {
             storage::set_state(e, &s);
             if s.borrow_index != before.borrow_index {
-                Accrued { borrow_index: s.borrow_index, reserves: s.reserves }.publish(e);
+                Accrued {
+                    borrow_index: s.borrow_index,
+                    reserves: s.reserves,
+                }
+                .publish(e);
             }
         }
         s

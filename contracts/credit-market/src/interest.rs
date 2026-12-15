@@ -17,7 +17,11 @@ pub fn validate(r: &RateModel) -> Result<(), MarketError> {
         && r.kink_bps < 10_000
         && r.reserve_factor_bps <= 5_000
         && r.base_bps + r.slope1_bps + r.slope2_bps <= 100_000; // max 1000% APR
-    if ok { Ok(()) } else { Err(MarketError::InvalidRateModel) }
+    if ok {
+        Ok(())
+    } else {
+        Err(MarketError::InvalidRateModel)
+    }
 }
 
 /// Total debt including interest, rounded up (against the borrower).
@@ -89,7 +93,13 @@ mod test {
     use super::*;
 
     fn model() -> RateModel {
-        RateModel { base_bps: 100, slope1_bps: 600, kink_bps: 8_000, slope2_bps: 5_300, reserve_factor_bps: 1_000 }
+        RateModel {
+            base_bps: 100,
+            slope1_bps: 600,
+            kink_bps: 8_000,
+            slope2_bps: 5_300,
+            reserve_factor_bps: 1_000,
+        }
     }
 
     #[test]

@@ -37,7 +37,11 @@ pub fn liquidation_price(collateral: i128, debt: i128, liq_threshold_bps: u32) -
     if debt <= 0 || collateral <= 0 {
         return 0;
     }
-    mul_div_ceil(debt, PRICE_SCALE * BPS, collateral * liq_threshold_bps as i128)
+    mul_div_ceil(
+        debt,
+        PRICE_SCALE * BPS,
+        collateral * liq_threshold_bps as i128,
+    )
 }
 
 #[cfg(test)]
@@ -54,7 +58,10 @@ mod test {
         assert_eq!(borrow_limit(value, 7_000), 700 * UNIT);
         assert_eq!(health_factor(value, 8_000, 700 * UNIT), 11_428_571); // 1.1428571
         // HF = 1 at 700 / (1000 * 0.8) = 0.875 USDC
-        assert_eq!(liquidation_price(1_000 * UNIT, 700 * UNIT, 8_000), 87_500_000_000_000);
+        assert_eq!(
+            liquidation_price(1_000 * UNIT, 700 * UNIT, 8_000),
+            87_500_000_000_000
+        );
         assert_eq!(health_factor(value, 8_000, 0), i128::MAX);
     }
 }

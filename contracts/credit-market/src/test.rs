@@ -24,7 +24,13 @@ const START: u64 = 1_797_206_400; // 2026-12-14
 const YEAR: u64 = 31_536_000;
 
 fn rate() -> RateModel {
-    RateModel { base_bps: 100, slope1_bps: 600, kink_bps: 8_000, slope2_bps: 5_300, reserve_factor_bps: 1_000 }
+    RateModel {
+        base_bps: 100,
+        slope1_bps: 600,
+        kink_bps: 8_000,
+        slope2_bps: 5_300,
+        reserve_factor_bps: 1_000,
+    }
 }
 
 fn params() -> RiskParams {
@@ -60,7 +66,10 @@ struct T<'a> {
 fn push(id: u32, publisher: &Address, is_nav: bool) -> SourceCfg {
     SourceCfg {
         id,
-        kind: SourceKind::Push(PushSource { publisher: publisher.clone(), is_nav }),
+        kind: SourceKind::Push(PushSource {
+            publisher: publisher.clone(),
+            is_nav,
+        }),
         max_age_secs: 26 * 3_600,
     }
 }
@@ -83,16 +92,31 @@ fn setup<'a>() -> T<'a> {
     let tbill_sac = env.register_stellar_asset_contract_v2(issuer.clone());
     tbill_sac.issuer().set_flag(IssuerFlags::RequiredFlag);
     tbill_sac.issuer().set_flag(IssuerFlags::RevocableFlag);
-    tbill_sac.issuer().set_flag(IssuerFlags::ClawbackEnabledFlag);
+    tbill_sac
+        .issuer()
+        .set_flag(IssuerFlags::ClawbackEnabledFlag);
     let tbill = StellarAssetClient::new(&env, &tbill_sac.address());
-    let usdc_addr = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let usdc_addr = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
     let usdc = StellarAssetClient::new(&env, &usdc_addr);
 
     let oracle = GuardOracleClient::new(&env, &env.register(GuardOracle, (&owner,)));
-    let registry = IssuerRegistryClient::new(&env, &env.register(IssuerRegistry, (&owner, &usdc_addr)));
+    let registry =
+        IssuerRegistryClient::new(&env, &env.register(IssuerRegistry, (&owner, &usdc_addr)));
     let market = CreditMarketClient::new(
         &env,
-        &env.register(CreditMarket, (&owner, &tbill.address, &usdc_addr, &oracle.address, &registry.address, rate())),
+        &env.register(
+            CreditMarket,
+            (
+                &owner,
+                &tbill.address,
+                &usdc_addr,
+                &oracle.address,
+                &registry.address,
+                rate(),
+            ),
+        ),
     );
 
     // oracle: USDC from two push publishers, tTBILL = NAV + 2 publishers in USDC
@@ -112,7 +136,12 @@ fn setup<'a>() -> T<'a> {
     oracle.set_asset(
         &Asset::Stellar(tbill.address.clone()),
         &AssetCfg {
-            sources: vec![&env, push(1, &issuer, true), push(2, &pub_a, false), push(3, &pub_b, false)],
+            sources: vec![
+                &env,
+                push(1, &issuer, true),
+                push(2, &pub_a, false),
+                push(3, &pub_b, false),
+            ],
             quorum: 2,
             max_deviation_bps: 200,
             closed_haircut_bps: 200,
@@ -190,7 +219,10 @@ fn first_supply_mints_shares_minus_dead_shares() {
     assert_eq!(t.market.balance(&t.market.address), 1_000);
     assert_eq!(t.market.total_supply(), 10_000 * UNIT);
     assert_eq!(t.market.share_price(), INDEX_SCALE);
-    assert_eq!(t.market.symbol(), soroban_sdk::String::from_str(&t.env, "mkUSDC"));
+    assert_eq!(
+        t.market.symbol(),
+        soroban_sdk::String::from_str(&t.env, "mkUSDC")
+    );
     assert_eq!(t.market.decimals(), 7);
 }
 
@@ -223,7 +255,10 @@ fn deposit_and_borrow_700_gives_hf_1_14() {
     assert_eq!(acc.liquidation_price, 87_500_000_000_000); // 0.875 USDC
 
     assert_eq!(t.usdc_token.balance(&t.borrower), 700 * UNIT);
-    assert_eq!(TokenClient::new(&t.env, &t.tbill.address).balance(&t.market.address), 1_000 * UNIT);
+    assert_eq!(
+        TokenClient::new(&t.env, &t.tbill.address).balance(&t.market.address),
+        1_000 * UNIT
+    );
     assert_eq!(t.market.state().cash, 9_300 * UNIT);
     assert_eq!(t.market.utilization_bps(), 700);
 }
@@ -232,20 +267,29 @@ fn deposit_and_borrow_700_gives_hf_1_14() {
 fn borrow_respects_ltv_cap_and_liquidity() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
-    assert_eq!(t.market.try_borrow(&t.borrower, &(700 * UNIT + 1)), err(MarketError::ExceedsBorrowLimit));
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &(700 * UNIT + 1)),
+        err(MarketError::ExceedsBorrowLimit)
+    );
 
     // a higher NAV raises the limit; the borrow cap (10_000) still applies
     let rich = Address::generate(&t.env);
     t.tbill.set_authorized(&rich, &true);
     t.tbill.mint(&rich, &(100_000 * UNIT));
     t.market.deposit_collateral(&rich, &(100_000 * UNIT));
-    assert_eq!(t.market.try_borrow(&rich, &(10_001 * UNIT)), err(MarketError::BorrowCapReached));
+    assert_eq!(
+        t.market.try_borrow(&rich, &(10_001 * UNIT)),
+        err(MarketError::BorrowCapReached)
+    );
 
     // all idle cash is 10_000; a cap of 20_000 leaves liquidity as the limit
     let mut p = params();
     p.borrow_cap = 20_000 * UNIT;
     t.registry.admin_set_risk_params(&t.tbill.address, &p);
-    assert_eq!(t.market.try_borrow(&rich, &(10_001 * UNIT)), err(MarketError::InsufficientLiquidity));
+    assert_eq!(
+        t.market.try_borrow(&rich, &(10_001 * UNIT)),
+        err(MarketError::InsufficientLiquidity)
+    );
 }
 
 #[test]
@@ -295,9 +339,15 @@ fn partial_repay_by_third_party() {
     t.market.borrow(&t.borrower, &(700 * UNIT));
     let friend = Address::generate(&t.env);
     t.usdc.mint(&friend, &(300 * UNIT));
-    assert_eq!(t.market.repay(&friend, &t.borrower, &(300 * UNIT)), 300 * UNIT);
+    assert_eq!(
+        t.market.repay(&friend, &t.borrower, &(300 * UNIT)),
+        300 * UNIT
+    );
     assert_eq!(t.market.debt_of(&t.borrower), 400 * UNIT);
-    assert_eq!(t.market.try_repay(&friend, &friend, &UNIT), err(MarketError::NoDebt));
+    assert_eq!(
+        t.market.try_repay(&friend, &friend, &UNIT),
+        err(MarketError::NoDebt)
+    );
 }
 
 // ---------------------------------------------------------------- collateral
@@ -329,9 +379,18 @@ fn issuer_freezes_position_but_repay_still_works() {
     assert_eq!(who, t.issuer); // only the issuer can freeze
     assert!(t.market.account(&t.borrower).frozen);
 
-    assert_eq!(t.market.try_borrow(&t.borrower, &UNIT), err(MarketError::AccountFrozen));
-    assert_eq!(t.market.try_withdraw_collateral(&t.borrower, &UNIT), err(MarketError::AccountFrozen));
-    assert_eq!(t.market.repay(&t.borrower, &t.borrower, &(100 * UNIT)), 100 * UNIT);
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &UNIT),
+        err(MarketError::AccountFrozen)
+    );
+    assert_eq!(
+        t.market.try_withdraw_collateral(&t.borrower, &UNIT),
+        err(MarketError::AccountFrozen)
+    );
+    assert_eq!(
+        t.market.repay(&t.borrower, &t.borrower, &(100 * UNIT)),
+        100 * UNIT
+    );
 
     t.market.set_position_frozen(&t.borrower, &false);
     t.market.borrow(&t.borrower, &UNIT);
@@ -342,14 +401,23 @@ fn sac_deauthorization_gives_clear_errors() {
     let t = setup();
     // borrower's own account frozen on the SAC
     t.tbill.set_authorized(&t.borrower, &false);
-    assert_eq!(t.market.try_deposit_collateral(&t.borrower, &UNIT), err(MarketError::AccountFrozen));
+    assert_eq!(
+        t.market.try_deposit_collateral(&t.borrower, &UNIT),
+        err(MarketError::AccountFrozen)
+    );
     t.tbill.set_authorized(&t.borrower, &true);
 
     // the market itself frozen on the SAC: collateral is stuck
     t.market.deposit_collateral(&t.borrower, &(10 * UNIT));
     t.tbill.set_authorized(&t.market.address, &false);
-    assert_eq!(t.market.try_deposit_collateral(&t.borrower, &UNIT), err(MarketError::MarketFrozen));
-    assert_eq!(t.market.try_withdraw_collateral(&t.borrower, &UNIT), err(MarketError::MarketFrozen));
+    assert_eq!(
+        t.market.try_deposit_collateral(&t.borrower, &UNIT),
+        err(MarketError::MarketFrozen)
+    );
+    assert_eq!(
+        t.market.try_withdraw_collateral(&t.borrower, &UNIT),
+        err(MarketError::MarketFrozen)
+    );
 }
 
 #[test]
@@ -359,8 +427,14 @@ fn stale_oracle_blocks_borrow_not_repay() {
     t.market.borrow(&t.borrower, &(100 * UNIT));
     advance(&t, 27 * 3_600); // all pushes older than 26 h
 
-    assert_eq!(t.market.try_borrow(&t.borrower, &UNIT), err(MarketError::OracleUnavailable));
-    assert_eq!(t.market.try_withdraw_collateral(&t.borrower, &UNIT), err(MarketError::OracleUnavailable));
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &UNIT),
+        err(MarketError::OracleUnavailable)
+    );
+    assert_eq!(
+        t.market.try_withdraw_collateral(&t.borrower, &UNIT),
+        err(MarketError::OracleUnavailable)
+    );
     t.usdc.mint(&t.borrower, &UNIT);
     t.market.repay(&t.borrower, &t.borrower, &(1_000 * UNIT));
     // no debt left: collateral can leave without a price
@@ -371,7 +445,10 @@ fn stale_oracle_blocks_borrow_not_repay() {
 fn bond_below_minimum_blocks_new_risk() {
     let t = setup();
     t.registry.set_active(&t.tbill.address, &false); // admin kill switch
-    assert_eq!(t.market.try_deposit_collateral(&t.borrower, &UNIT), err(MarketError::BondInsufficient));
+    assert_eq!(
+        t.market.try_deposit_collateral(&t.borrower, &UNIT),
+        err(MarketError::BondInsufficient)
+    );
     t.registry.set_active(&t.tbill.address, &true);
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
 }
@@ -382,8 +459,14 @@ fn pause_blocks_supply_and_borrow_only() {
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
     t.market.borrow(&t.borrower, &(100 * UNIT));
     t.market.set_paused(&true);
-    assert_eq!(t.market.try_borrow(&t.borrower, &UNIT), err(MarketError::Paused));
-    assert_eq!(t.market.try_supply(&t.supplier, &UNIT), err(MarketError::Paused));
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &UNIT),
+        err(MarketError::Paused)
+    );
+    assert_eq!(
+        t.market.try_supply(&t.supplier, &UNIT),
+        err(MarketError::Paused)
+    );
     t.market.repay(&t.borrower, &t.borrower, &(50 * UNIT));
     t.market.withdraw_supply(&t.supplier, &UNIT);
 }
@@ -397,7 +480,10 @@ fn supplier_cannot_withdraw_lent_out_cash() {
     t.market.deposit_collateral(&rich, &(20_000 * UNIT));
     t.market.borrow(&rich, &(9_000 * UNIT));
     let shares = t.market.balance(&t.supplier);
-    assert_eq!(t.market.try_withdraw_supply(&t.supplier, &shares), err(MarketError::InsufficientLiquidity));
+    assert_eq!(
+        t.market.try_withdraw_supply(&t.supplier, &shares),
+        err(MarketError::InsufficientLiquidity)
+    );
 }
 
 #[test]

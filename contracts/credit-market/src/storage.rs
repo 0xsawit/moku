@@ -21,7 +21,9 @@ pub enum DataKey {
 }
 
 pub fn bump_instance(e: &Env) {
-    e.storage().instance().extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+    e.storage()
+        .instance()
+        .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 }
 
 pub fn config(e: &Env) -> Config {
@@ -49,7 +51,10 @@ pub fn set_state(e: &Env, s: &MarketState) {
 }
 
 pub fn paused(e: &Env) -> bool {
-    e.storage().instance().get(&DataKey::Paused).unwrap_or(false)
+    e.storage()
+        .instance()
+        .get(&DataKey::Paused)
+        .unwrap_or(false)
 }
 
 pub fn set_paused(e: &Env, paused: bool) {
@@ -60,7 +65,9 @@ pub fn position(e: &Env, who: &Address) -> Position {
     let key = DataKey::Position(who.clone());
     match e.storage().persistent().get(&key) {
         Some(p) => {
-            e.storage().persistent().extend_ttl(&key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+            e.storage()
+                .persistent()
+                .extend_ttl(&key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
             p
         }
         None => Position::empty(),
@@ -70,5 +77,7 @@ pub fn position(e: &Env, who: &Address) -> Position {
 pub fn set_position(e: &Env, who: &Address, p: &Position) {
     let key = DataKey::Position(who.clone());
     e.storage().persistent().set(&key, p);
-    e.storage().persistent().extend_ttl(&key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+    e.storage()
+        .persistent()
+        .extend_ttl(&key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
 }

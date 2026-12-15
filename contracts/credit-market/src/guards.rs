@@ -14,7 +14,10 @@ use crate::types::{Config, Position, PositionStatus};
 
 fn is_authorized(e: &Env, token: &Address, who: &Address) -> bool {
     // try_: an account without a trustline errors instead of returning false
-    matches!(StellarAssetClient::new(e, token).try_authorized(who), Ok(Ok(true)))
+    matches!(
+        StellarAssetClient::new(e, token).try_authorized(who),
+        Ok(Ok(true))
+    )
 }
 
 /// The market address must be authorized on tTBILL, otherwise the SAC
@@ -27,7 +30,12 @@ pub fn market_not_frozen(e: &Env, cfg: &Config) -> Result<(), MarketError> {
     }
 }
 
-pub fn account_not_frozen(e: &Env, cfg: &Config, who: &Address, p: &Position) -> Result<(), MarketError> {
+pub fn account_not_frozen(
+    e: &Env,
+    cfg: &Config,
+    who: &Address,
+    p: &Position,
+) -> Result<(), MarketError> {
     if p.frozen || !is_authorized(e, &cfg.collateral, who) {
         Err(MarketError::AccountFrozen)
     } else {
@@ -36,7 +44,11 @@ pub fn account_not_frozen(e: &Env, cfg: &Config, who: &Address, p: &Position) ->
 }
 
 pub fn active(p: &Position) -> Result<(), MarketError> {
-    if p.status == PositionStatus::Active { Ok(()) } else { Err(MarketError::WrongStatus) }
+    if p.status == PositionStatus::Active {
+        Ok(())
+    } else {
+        Err(MarketError::WrongStatus)
+    }
 }
 
 /// Issuer registered, active and bonded (PRD: no new collateral or borrows
@@ -55,7 +67,8 @@ pub fn risk_params(e: &Env, cfg: &Config) -> RiskParams {
 
 /// tTBILL price in USDC (14 dp) from guard-oracle, or `OracleUnavailable`.
 pub fn price(e: &Env, cfg: &Config) -> Result<i128, MarketError> {
-    match OracleClient::new(e, &cfg.oracle).try_safe_price(&Asset::Stellar(cfg.collateral.clone())) {
+    match OracleClient::new(e, &cfg.oracle).try_safe_price(&Asset::Stellar(cfg.collateral.clone()))
+    {
         Ok(Ok(p)) if p.price > 0 => Ok(p.price),
         _ => Err(MarketError::OracleUnavailable),
     }

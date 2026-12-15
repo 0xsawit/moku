@@ -29,7 +29,12 @@ pub struct Position {
 
 impl Position {
     pub fn empty() -> Self {
-        Position { collateral: 0, debt_shares: 0, status: PositionStatus::Active, frozen: false }
+        Position {
+            collateral: 0,
+            debt_shares: 0,
+            status: PositionStatus::Active,
+            frozen: false,
+        }
     }
 }
 

@@ -107,7 +107,7 @@ impl IssuerRegistry {
         if bond > 0 {
             TokenClient::new(e, &storage::bond_token(e)).transfer(
                 &issuer,
-                &e.current_contract_address(),
+                e.current_contract_address(),
                 &bond,
             );
         }
@@ -163,7 +163,7 @@ impl IssuerRegistry {
 
         TokenClient::new(e, &storage::bond_token(e)).transfer(
             &info.issuer,
-            &e.current_contract_address(),
+            e.current_contract_address(),
             &amount,
         );
         let new_balance = storage::bond(e, &asset) + amount;
