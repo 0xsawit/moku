@@ -672,3 +672,157 @@ fn frozen_or_unpriced_positions_are_not_auctioned() {
         err(MarketError::OracleUnavailable)
     );
 }
+
+// ---------------------------------------------------------------- redemption fallback
+
+/// Unhealthy position, auction started, window over with no bids.
+/// Returns (claim id, frozen debt).
+fn expire_unsold(t: &T, nav: i128) -> (u64, i128) {
+    open_and_drop(t, 700 * UNIT, nav);
+    t.market.start_auction(&t.liq, &t.borrower);
+    advance(t, 120);
+    let debt = t.market.debt_of(&t.borrower);
+    (t.market.expire_auction(&t.borrower), debt)
+}
+
+#[test]
+fn no_bidder_sends_collateral_to_the_queue_and_the_issuer_settles() {
+    // PRD demo B
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::AuctionNotEnded)
+    );
+    advance(&t, 120);
+    let debt = t.market.debt_of(&t.borrower);
+    let share_price = t.market.share_price();
+    let claim_id = t.market.expire_auction(&t.borrower);
+    assert_eq!(claim_id, 1);
+
+    let pos = t.market.position(&t.borrower);
+    assert_eq!(pos.status, PositionStatus::InRedemption);
+    assert_eq!(pos.collateral, 0);
+    assert_eq!(pos.claim_id, 1);
+    assert_eq!(t.tbill_token.balance(&t.queue.address), 1_000 * UNIT);
+    assert_eq!(t.tbill_token.balance(&t.market.address), 0);
+    let s = t.market.state();
+    assert_eq!(s.in_redemption, debt);
+    assert_eq!(s.booked_collateral, 0);
+    assert_eq!(s.total_debt_shares, 0);
+    assert!(t.market.share_price() >= share_price);
+
+    // the debt is frozen while the issuer has the claim
+    advance(&t, 3_600);
+    assert_eq!(t.market.debt_of(&t.borrower), debt);
+    assert_eq!(
+        t.market.try_repay(&t.borrower, &t.borrower, &UNIT),
+        err(MarketError::NoDebt)
+    );
+
+    // the issuer buys the collateral back at NAV 0.80 minus 0.5%
+    let borrower_usdc = t.usdc_token.balance(&t.borrower);
+    let paid = t.queue.settle(&claim_id);
+    assert_eq!(paid, 796 * UNIT);
+    assert_eq!(
+        t.usdc_token.balance(&t.borrower),
+        borrower_usdc + paid - debt
+    );
+
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Closed
+    );
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.state().in_redemption, 0);
+    assert_eq!(t.market.redemption(&claim_id), None);
+    assert_eq!(t.tbill_token.balance(&t.queue.address), 0); // redeemed = burned
+    assert!(t.market.share_price() >= share_price); // suppliers lost nothing
+    assert_eq!(t.registry.bond_balance(&t.tbill.address), 5_000 * UNIT);
+}
+
+#[test]
+fn redemption_shortfall_is_drawn_from_the_bond() {
+    let t = setup();
+    let (claim_id, debt) = expire_unsold(&t, 50 * ONE / 100);
+    let share_price = t.market.share_price();
+    let paid = t.queue.settle(&claim_id);
+    assert_eq!(paid, 4_975_000_000); // 1000 * 0.50 * 99.5%
+    assert_eq!(
+        t.registry.bond_balance(&t.tbill.address),
+        5_000 * UNIT - (debt - paid)
+    );
+    assert!(t.market.share_price() >= share_price);
+}
+
+#[test]
+fn silent_issuer_is_paid_for_by_the_bond() {
+    let t = setup();
+    let (claim_id, debt) = expire_unsold(&t, 80 * ONE / 100);
+    let borrower_usdc = t.usdc_token.balance(&t.borrower);
+    advance(&t, 300); // settle deadline
+    let paid = t.queue.force_settle(&claim_id);
+    assert_eq!(paid, 796 * UNIT);
+    assert_eq!(t.registry.bond_balance(&t.tbill.address), 4_204 * UNIT);
+    assert_eq!(
+        t.usdc_token.balance(&t.borrower),
+        borrower_usdc + paid - debt
+    );
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Closed
+    );
+    assert!(t.queue.claim(&claim_id).forced);
+}
+
+#[test]
+fn recovered_position_just_closes_the_auction() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 85 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 120);
+    set_prices(&t, ONE, ONE); // NAV back to 1.00, HF 1.14
+    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Active
+    );
+    assert_eq!(t.market.auction(&t.borrower), None);
+    assert_eq!(t.queue.pending(&t.tbill.address).len(), 0);
+}
+
+#[test]
+fn surplus_waits_when_the_borrower_cannot_receive_it() {
+    let t = setup();
+    let (claim_id, debt) = expire_unsold(&t, 80 * ONE / 100);
+    // the borrower's tUSDC is frozen: settle must still go through
+    t.usdc_sac.issuer().set_flag(IssuerFlags::RevocableFlag);
+    t.usdc.set_authorized(&t.borrower, &false);
+    let paid = t.queue.settle(&claim_id);
+    assert_eq!(t.market.unclaimed(&t.borrower), paid - debt);
+
+    t.usdc.set_authorized(&t.borrower, &true);
+    assert_eq!(t.market.claim_surplus(&t.borrower), paid - debt);
+    assert_eq!(t.market.unclaimed(&t.borrower), 0);
+    assert_eq!(
+        t.market.try_claim_surplus(&t.borrower),
+        err(MarketError::InvalidAmount)
+    );
+}
+
+#[test]
+fn only_the_claims_queue_can_settle_it() {
+    let t = setup();
+    assert_eq!(
+        t.market.try_on_redemption_settled(&7, &UNIT),
+        err(MarketError::UnknownClaim)
+    );
+    let (claim_id, _) = expire_unsold(&t, 80 * ONE / 100);
+    t.env.set_auths(&[]); // nobody signs: the queue isn't the caller here
+    assert!(
+        t.market
+            .try_on_redemption_settled(&claim_id, &(10_000 * UNIT))
+            .is_err()
+    );
+}
