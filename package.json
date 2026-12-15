@@ -8,7 +8,11 @@
     "start": "npm start --workspace app",
     "lint": "npm run lint --workspaces --if-present",
     "format": "prettier . --write",
-    "format:check": "prettier . --check"
+    "format:check": "prettier . --check",
+    "test:contracts": "cargo test",
+    "testnet:deploy": "bash scripts/testnet/deploy.sh",
+    "testnet:prices": "bash scripts/testnet/publish-prices.sh",
+    "testnet:borrow": "bash scripts/testnet/first-borrow.sh"
   },
   "workspaces": [
     "app",
