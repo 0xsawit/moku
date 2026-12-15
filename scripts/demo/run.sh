@@ -14,7 +14,7 @@
 # deployments/testnet-txs.log. If this machine has no keys for
 # deployments/testnet.json (a fresh clone), a fresh Moku is deployed first.
 #
-# usage: npm run demo            all three (~7 min)
+# usage: npm run demo            all three (~6 min)
 #        npm run demo -- a       one scenario (a, b or c)
 
 source "$(dirname "$0")/../testnet/lib.sh"
@@ -53,6 +53,36 @@ TBILL=$(dep ttbill)
 TUSDC=$(dep tusdc)
 KEEPER=$(addr moku-admin) # anyone can be the keeper; the admin key pays the fees
 
+# Borrowers each scenario needs. With all three, the loans are opened in one
+# NAV round and carol's auction (B) starts during A, so B's 120 s window runs
+# while A waits for its bid.
+case $WHICH in
+a) BORROWERS="alice" ;;
+b) BORROWERS="carol" ;;
+c) BORROWERS="dave" ;;
+all) BORROWERS="alice carol dave" ;;
+esac
+NAV_IS_LOW=0
+B_AUCTION=""
+
+nav_low() {
+  if [ "$NAV_IS_LOW" = 0 ]; then
+    set_nav "$NAV_LOW"
+    NAV_IS_LOW=1
+  fi
+}
+
+# open_loan <name>: a clean position with 1,000 tTBILL and 650 tUSDC of debt.
+open_loan() {
+  local name=$1 who
+  who=$(addr "moku-$name")
+  reset_borrower "$name"
+  top_up_tbill "$name" 1000
+  invoke "moku-$name" "$MARKET" deposit_collateral --from "$who" --amount "$(tok 1000)" >/dev/null
+  invoke "moku-$name" "$MARKET" borrow --borrower "$who" --amount "$(tok 650)" >/dev/null
+  show_account "$name"
+}
+
 log "Setup"
 detail=$(view "$ORACLE" price_detail --asset '{"Other":"USDC"}')
 if [ "$(field "$detail" error)" != "0" ]; then
@@ -62,7 +92,17 @@ say "USDC/USD $(fmt price "$(field "$detail" price)") from $(field "$detail" use
 say "tTBILL market $(view "$ORACLE" is_market_open --asset "{\"Stellar\":\"$TBILL\"}" | sed 's/true/open: NAV + 2 publishers/;s/false/closed: NAV - 2% haircut/')"
 top_up_usdc issuer 20000000000 # 2,000 tUSDC to settle claims and top up the bond
 top_up_usdc liq 10000000000    # 1,000 tUSDC to bid with
+if [ "$(view "$REGISTRY" bond_ok --asset "$TBILL")" != "true" ]; then
+  # an earlier run stopped between reconcile and the bond top-up
+  min_bond=$(field "$(view "$REGISTRY" risk_params --asset "$TBILL")" min_bond)
+  have=$(view "$REGISTRY" bond_balance --asset "$TBILL" | num)
+  invoke moku-issuer "$REGISTRY" post_bond --asset "$TBILL" --amount $((min_bond - have)) >/dev/null
+fi
 say "issuer bond $(fmt tok "$(view "$REGISTRY" bond_balance --asset "$TBILL")") tUSDC"
+
+step "NAV 1.00; each borrower deposits 1,000 tTBILL and borrows 650 tUSDC"
+set_nav "$PRICE_ONE"
+for name in $BORROWERS; do open_loan "$name"; done
 
 # ------------------------------------------------------------------ A
 
@@ -70,17 +110,9 @@ scenario_a() {
   log "A. Approved liquidation: Dutch auction, issuer allowlist"
   local who auction max_repay start out acc
   who=$(addr moku-alice)
-  reset_borrower alice
-  top_up_tbill alice 1000
-
-  step "NAV 1.00; alice deposits 1,000 tTBILL and borrows 650 tUSDC"
-  set_nav "$PRICE_ONE"
-  invoke moku-alice "$MARKET" deposit_collateral --from "$who" --amount "$(tok 1000)" >/dev/null
-  invoke moku-alice "$MARKET" borrow --borrower "$who" --amount "$(tok 650)" >/dev/null
-  show_account alice
 
   step "The issuer publishes a lower NAV, 0.80 (both mock publishers agree)"
-  set_nav "$NAV_LOW"
+  nav_low
   show_account alice
   [ "$(field "$(account alice)" health_factor)" -lt 10000000 ] || fail "HF should be below 1"
   ok "health factor below 1: liquidatable"
@@ -90,6 +122,10 @@ scenario_a() {
   max_repay=$(field "$auction" max_repay)
   start=$(field "$auction" start)
   say "up to $(fmt tok "$max_repay") tUSDC can be repaid (50% close factor); bonus 0% -> 5% over 120 s"
+  if [ "$WHICH" = all ]; then
+    B_AUCTION=$(invoke moku-admin "$MARKET" start_auction --keeper "$KEEPER" --borrower "$(addr moku-carol)")
+    say "carol (scenario B) is below 1 too; her auction starts now and runs during A"
+  fi
 
   step "mallory, not on the issuer's allowlist, bids"
   expect_error 15 "mallory's bid" moku-mallory "$MARKET" bid --liquidator "$(addr moku-mallory)" \
@@ -116,21 +152,17 @@ scenario_a() {
 
 scenario_b() {
   log "B. No bidder: redemption queue, the issuer settles"
-  local who auction end claim quote before after acc
+  local who end claim quote before after acc
   who=$(addr moku-carol)
-  reset_borrower carol
-  top_up_tbill carol 1000
 
-  step "NAV 1.00; carol deposits 1,000 tTBILL and borrows 650 tUSDC"
-  set_nav "$PRICE_ONE"
-  invoke moku-carol "$MARKET" deposit_collateral --from "$who" --amount "$(tok 1000)" >/dev/null
-  invoke moku-carol "$MARKET" borrow --borrower "$who" --amount "$(tok 650)" >/dev/null
-  show_account carol
-
-  step "NAV falls to 0.80; a keeper starts the auction"
-  set_nav "$NAV_LOW"
-  auction=$(invoke moku-admin "$MARKET" start_auction --keeper "$KEEPER" --borrower "$who")
-  end=$(field "$auction" end)
+  if [ -z "$B_AUCTION" ]; then
+    step "NAV falls to 0.80; a keeper starts carol's auction"
+    nav_low
+    B_AUCTION=$(invoke moku-admin "$MARKET" start_auction --keeper "$KEEPER" --borrower "$who")
+  else
+    step "carol's auction has been open since A"
+  fi
+  end=$(field "$B_AUCTION" end)
   show_account carol
 
   step "No approved liquidator bids; the 120 s window runs out"
@@ -160,13 +192,12 @@ scenario_c() {
   log "C. Freeze and clawback: reconcile, the issuer bond repays"
   local who bond_before bond_after debt taken paid acc
   who=$(addr moku-dave)
-  reset_borrower dave
-  top_up_tbill dave 1000
 
-  step "NAV 1.00; dave deposits 1,000 tTBILL and borrows 650 tUSDC"
-  set_nav "$PRICE_ONE"
-  invoke moku-dave "$MARKET" deposit_collateral --from "$who" --amount "$(tok 1000)" >/dev/null
-  invoke moku-dave "$MARKET" borrow --borrower "$who" --amount "$(tok 650)" >/dev/null
+  if [ "$NAV_IS_LOW" = 1 ]; then
+    step "The issuer publishes NAV 1.00 again"
+    set_nav "$PRICE_ONE"
+    NAV_IS_LOW=0
+  fi
   show_account dave
 
   step "The issuer freezes dave's position"
@@ -209,6 +240,8 @@ all)
   ;;
 esac
 
-set_nav "$PRICE_ONE" >/dev/null 2>&1 || true # leave tTBILL at NAV 1.00
+if [ "$NAV_IS_LOW" = 1 ]; then
+  set_nav "$PRICE_ONE" >/dev/null 2>&1 || true # leave tTBILL at NAV 1.00
+fi
 ELAPSED=$(($(date -u +%s) - STARTED))
 log "Done: scenario(s) $WHICH passed in $((ELAPSED / 60))m $((ELAPSED % 60))s. Tx log: deployments/$STELLAR_NETWORK-txs.log"
