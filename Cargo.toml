@@ -16,6 +16,10 @@ repository = "https://github.com/0xsawit/moku"
 # stellar-cli 28.1, and soroban-sdk 30 refuses to build under CLI < 30.
 # OpenZeppelin stellar-* 0.8.0 also requires soroban-sdk ^28.
 soroban-sdk = "28.0.0"
+# OpenZeppelin Stellar contracts (access control, macros, tokens)
+stellar-access = "0.8.0"
+stellar-macros = "0.8.0"
+stellar-tokens = "0.8.0"
 
 [profile.release]
 opt-level = "z"

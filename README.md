@@ -33,5 +33,5 @@ npm start                   # watch contracts + run the Vite dev server
 
 ## Version notes
 
-- `soroban-sdk` is pinned to **28.0.0**. `stellar-scaffold` 0.0.34 builds with an embedded stellar-cli 28.1, and soroban-sdk 30 refuses to build under CLI < 30. OpenZeppelin `stellar-*` 0.8.0 also needs soroban-sdk ^28.
+- `soroban-sdk` is pinned to **28.0.0**, which also lets us use OpenZeppelin `stellar-*` 0.8.0 (workspace deps `stellar-access`, `stellar-macros`, `stellar-tokens`). `stellar-scaffold` 0.0.34 builds with an embedded stellar-cli 28.1, and soroban-sdk 30 refuses to build under CLI < 30. OpenZeppelin `stellar-*` 0.8.0 also needs soroban-sdk ^28.
 - The package manager is **npm**. With pnpm, scaffold's client codegen runs `pnpm install` inside `target/`, which pnpm treats as part of the root workspace, so the generated clients fail to build.

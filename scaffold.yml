@@ -50,7 +50,7 @@ networks:
 # override them. A contract only exists on the networks it lists, so building
 # another network skips it and leaves it out of the generated clients.
 contracts:
-  # Moku contracts. For now they are stubs that only store an admin.
+  # Moku contracts. For now they are stubs that only set an owner (OpenZeppelin Ownable).
   # tTBILL (classic asset with auth_required + clawback) and tUSDC are set up
   # separately, not here.
   guard-oracle:
@@ -59,25 +59,25 @@ contracts:
         type: workspace
         source: guard-oracle
         args:
-          admin: ${account.me}
+          owner: ${account.me}
   issuer-registry:
     networks:
       local:
         type: workspace
         source: issuer-registry
         args:
-          admin: ${account.me}
+          owner: ${account.me}
   credit-market:
     networks:
       local:
         type: workspace
         source: credit-market
         args:
-          admin: ${account.me}
+          owner: ${account.me}
   redemption-queue:
     networks:
       local:
         type: workspace
         source: redemption-queue
         args:
-          admin: ${account.me}
+          owner: ${account.me}

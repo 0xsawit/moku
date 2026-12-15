@@ -3,10 +3,10 @@ use super::*;
 use soroban_sdk::{Env, testutils::Address as _};
 
 #[test]
-fn stores_admin() {
+fn sets_owner() {
     let env = Env::default();
-    let admin = Address::generate(&env);
-    let id = env.register(CreditMarket, (&admin,));
+    let owner = Address::generate(&env);
+    let id = env.register(CreditMarket, (&owner,));
     let client = CreditMarketClient::new(&env, &id);
-    assert_eq!(client.admin(), admin);
+    assert_eq!(client.get_owner(), Some(owner));
 }
