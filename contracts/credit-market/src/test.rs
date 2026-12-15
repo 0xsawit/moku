@@ -14,7 +14,10 @@ use moku_types::{Asset, RiskParams};
 use redemption_queue::{RedemptionQueue, RedemptionQueueClient};
 use soroban_sdk::{
     Env, IntoVal, Symbol,
-    testutils::{Address as _, AuthorizedFunction, IssuerFlags, Ledger, StellarAssetContract},
+    testutils::{
+        Address as _, AuthorizedFunction, IssuerFlags, Ledger, MockAuth, MockAuthInvoke,
+        StellarAssetContract,
+    },
     token::{StellarAssetClient, TokenClient},
     vec,
 };
@@ -345,8 +348,10 @@ fn interest_accrues_to_suppliers_and_reserves() {
 
     // repay everything (borrower needs the interest on top), then withdraw
     t.usdc.mint(&t.borrower, &(20 * UNIT));
-    let repaid = t.market.repay(&t.borrower, &t.borrower, &(1_000 * UNIT));
+    let repaid = t.market.repay(&t.borrower, &t.borrower, &(720 * UNIT));
     assert_eq!(repaid, debt);
+    // took 720, refunded what the debt didn't need
+    assert_eq!(t.usdc_token.balance(&t.borrower), 720 * UNIT - debt);
     assert_eq!(t.market.debt_of(&t.borrower), 0);
     t.market.withdraw_collateral(&t.borrower, &(1_000 * UNIT));
 
@@ -354,6 +359,38 @@ fn interest_accrues_to_suppliers_and_reserves() {
     let out = t.market.withdraw_supply(&t.supplier, &shares);
     assert!(out > 10_000 * UNIT, "supplier earned interest: {out}");
     assert_eq!(t.market.balance(&t.supplier), 0);
+}
+
+#[test]
+fn full_repay_works_with_the_amount_the_payer_signed() {
+    // On chain the payer signs the exact tUSDC transfer when the tx is
+    // simulated, and interest keeps accruing until it executes. The market
+    // must take the signed amount (and refund the rest), not min(amount, debt).
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(300 * UNIT));
+    advance(&t, 3_600);
+    t.usdc.mint(&t.borrower, &(10 * UNIT)); // balance 310
+
+    let amount = 305 * UNIT; // more than the debt
+    t.env.mock_auths(&[MockAuth {
+        address: &t.borrower,
+        invoke: &MockAuthInvoke {
+            contract: &t.market.address,
+            fn_name: "repay",
+            args: (&t.borrower, &t.borrower, amount).into_val(&t.env),
+            sub_invokes: &[MockAuthInvoke {
+                contract: &t.usdc.address,
+                fn_name: "transfer",
+                args: (&t.borrower, &t.market.address, amount).into_val(&t.env),
+                sub_invokes: &[],
+            }],
+        },
+    }]);
+    let repaid = t.market.repay(&t.borrower, &t.borrower, &amount);
+    assert!(repaid > 300 * UNIT && repaid < amount);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.usdc_token.balance(&t.borrower), 310 * UNIT - repaid);
 }
 
 #[test]
@@ -460,7 +497,7 @@ fn stale_oracle_blocks_borrow_not_repay() {
         err(MarketError::OracleUnavailable)
     );
     t.usdc.mint(&t.borrower, &UNIT);
-    t.market.repay(&t.borrower, &t.borrower, &(1_000 * UNIT));
+    t.market.repay(&t.borrower, &t.borrower, &(101 * UNIT));
     // no debt left: collateral can leave without a price
     t.market.withdraw_collateral(&t.borrower, &(1_000 * UNIT));
 }
