@@ -1,0 +1,21 @@
+[package]
+name = "moku-types"
+description = "Types, constants and cross-contract interfaces shared by the Moku contracts"
+edition.workspace = true
+license.workspace = true
+publish = false
+version.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+# A plain Rust library (rlib), not a contract: `stellar contract build` only
+# builds cdylib crates, so nothing is deployed for this one.
+[lib]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
