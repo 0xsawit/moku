@@ -1,0 +1,36 @@
+[workspace]
+members = ["contracts/*"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+version = "0.1.0"
+# Optional: fill these in to include your project's metadata in contract Wasm.
+authors = []
+homepage = "https://github.com/0xsawit/moku"
+repository = "https://github.com/0xsawit/moku"
+
+[workspace.dependencies]
+# Pinned to 28 on purpose: stellar-scaffold 0.0.34 builds with an embedded
+# stellar-cli 28.1, and soroban-sdk 30 refuses to build under CLI < 30.
+# OpenZeppelin stellar-* 0.8.0 also requires soroban-sdk ^28.
+soroban-sdk = "28.0.0"
+# OpenZeppelin Stellar contracts (access control, macros, tokens)
+stellar-access = "0.8.0"
+stellar-macros = "0.8.0"
+stellar-tokens = "0.8.0"
+
+[profile.release]
+opt-level = "z"
+debug = false
+lto = true
+debug-assertions = false
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+strip = true
+
+[profile.release-with-logs]
+debug-assertions = true
+inherits = "release"
