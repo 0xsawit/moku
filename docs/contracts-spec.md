@@ -384,10 +384,9 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
 }
 
 #[contracttype] pub struct MarketState {
-    pub total_supply_shares: i128,
+    // supply shares = mkUSDC total_supply (OZ fungible storage), not duplicated here
     pub total_debt_shares: i128,
     pub borrow_index: i128,        // 1e12
-    pub supply_index: i128,        // 1e12, or derive from cash + debt [see OPEN shares]
     pub cash: i128,                // tUSDC held for lending
     pub reserves: i128,
     pub booked_collateral: i128,   // sum of Position.collateral
@@ -417,7 +416,7 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
 | `State` | instance | `MarketState` |
 | `Paused` | instance | `bool` |
 | `Position(Address)` | persistent | `Position` |
-| `SupplyShares(Address)` | persistent | `i128` |
+| OZ fungible keys (balances, allowances, total supply, metadata) | persistent / instance | mkUSDC share token, managed by `stellar-tokens` |
 | `Auction(Address borrower)` | persistent | `Auction` |
 | `RedemptionClaim(u64 claim_id)` | persistent | `Address` borrower |
 
@@ -436,8 +435,18 @@ fn set_paused(e, paused: bool);           // only_owner, blocks supply/borrow on
 fn claim_reserves(e, to: Address, amount: i128);
 
 // --- supplier ---
-fn supply(e, from: Address, amount: i128) -> i128;           // returns shares
-fn withdraw_supply(e, to: Address, shares: i128) -> i128;    // returns tUSDC; limited by cash
+fn supply(e, from: Address, amount: i128) -> i128;           // mints mkUSDC shares to `from`, returns shares
+fn withdraw_supply(e, to: Address, shares: i128) -> i128;    // burns `to`'s mkUSDC, returns tUSDC; limited by cash
+fn share_price(e) -> i128;                                   // tUSDC per 1 mkUSDC, 1e12 scale
+
+// --- mkUSDC share token (OZ stellar-tokens FungibleToken, decided 2026-12-15) ---
+// The market contract IS the share token (like ERC-4626): name "Moku tUSDC Supply",
+// symbol "mkUSDC", 7 decimals. Exposes the standard SEP-41 surface through
+// #[contractimpl(contracttrait)] impl FungibleToken: total_supply, balance, transfer,
+// transfer_from, approve, allowance, decimals, name, symbol.
+// Shares are freely transferable; mint/burn only inside supply/withdraw_supply.
+// share_price = (cash + total_debt - reserves) * 1e12 / total_supply  (1e12 when supply is 0)
+// First-deposit inflation guard: mint 1_000 dead shares to the contract on the first supply.
 
 // --- borrower ---
 fn deposit_collateral(e, from: Address, amount: i128);
@@ -724,7 +733,7 @@ reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 | # | Topic | Proposal |
 |---|---|---|
 | 1 | Clawback attribution in `reconcile` | **Decided:** option A, freeze-first rule |
-| 2 | Supplier position | Internal shares (no token). Alternative: OZ `stellar-tokens` fungible "mkUSDC" share token, more judging value, ~half a day more |
+| 2 | Supplier position | **Decided:** OZ `stellar-tokens` fungible share token "mkUSDC"; credit-market is the token (needs `stellar-tokens` in its Cargo.toml) |
 | 3 | Interest curve values | PRD says 2% base; app design says 1% / 7.05% at 80% kink / 20% at 100%, reserve 10%. Pick one |
 | 4 | NAV age while market closed | **Decided:** 96 h closed, 26 h open (26 h alone fails every weekend; Fri close to Mon open is ~65 h) |
 | 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but no public feed prices tTBILL) |
