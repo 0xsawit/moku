@@ -17,12 +17,24 @@ pub mod types;
 
 pub use errors::MarketError;
 
-use soroban_sdk::{Address, Env, contract, contractimpl, panic_with_error};
+use moku_types::{INDEX_SCALE, math::mul_div_floor};
+use soroban_sdk::{
+    Address, Env, MuxedAddress, String, contract, contractimpl, panic_with_error, token::TokenClient,
+};
 use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
+use stellar_tokens::fungible::{
+    Base, Compose, FungibleToken,
+    burnable::emit_burn,
+    total_supply::{self, FungibleTotalSupply, TotalSupply},
+};
 
-use crate::events::Accrued;
+use crate::events::{Accrued, Supply, WithdrawSupply};
 use crate::types::{Config, MarketState, RateModel};
+
+/// Shares minted to the market itself on the first supply, so the share
+/// price can't be inflated by donating to an empty vault (ERC-4626 trick).
+const DEAD_SHARES: i128 = 1_000;
 
 #[contract]
 pub struct CreditMarket;
@@ -40,6 +52,13 @@ impl CreditMarket {
         rate: RateModel,
     ) {
         ownable::set_owner(e, &owner);
+        // The market is also the mkUSDC share token (like ERC-4626).
+        Base::set_metadata(
+            e,
+            moku_types::TOKEN_DECIMALS,
+            String::from_str(e, "Moku tUSDC Supply"),
+            String::from_str(e, "mkUSDC"),
+        );
         if let Err(err) = interest::validate(&rate) {
             panic_with_error!(e, err);
         }
@@ -49,7 +68,7 @@ impl CreditMarket {
             e,
             &MarketState {
                 total_debt_shares: 0,
-                borrow_index: moku_types::INDEX_SCALE,
+                borrow_index: INDEX_SCALE,
                 cash: 0,
                 reserves: 0,
                 booked_collateral: 0,
@@ -75,6 +94,98 @@ impl CreditMarket {
     pub fn set_paused(e: &Env, paused: bool) {
         storage::bump_instance(e);
         storage::set_paused(e, paused);
+    }
+
+    /// Sends protocol reserves (a share of interest) to `to`.
+    #[only_owner]
+    pub fn claim_reserves(e: &Env, to: Address, amount: i128) {
+        let mut s = Self::accrue_now(e);
+        if amount <= 0 || amount > s.reserves || amount > s.cash {
+            panic_with_error!(e, MarketError::InvalidAmount);
+        }
+        s.reserves -= amount;
+        s.cash -= amount;
+        storage::set_state(e, &s);
+        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+    }
+
+    // ------------------------------------------------------------ supplier
+
+    /// Lends `amount` tUSDC; mints mkUSDC shares to `from` and returns them.
+    pub fn supply(e: &Env, from: Address, amount: i128) -> Result<i128, MarketError> {
+        from.require_auth();
+        if storage::paused(e) {
+            return Err(MarketError::Paused);
+        }
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+
+        let supply = total_supply::total_supply(e);
+        let shares = if supply == 0 {
+            if amount <= DEAD_SHARES {
+                return Err(MarketError::InvalidAmount);
+            }
+            total_supply::mint(e, &e.current_contract_address(), DEAD_SHARES);
+            amount - DEAD_SHARES
+        } else {
+            let assets = interest::total_assets(&s);
+            if assets <= 0 {
+                return Err(MarketError::InvalidAmount);
+            }
+            mul_div_floor(amount, supply, assets) // round down: against the supplier
+        };
+        if shares <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+
+        Self::debt_token(e).transfer(&from, &e.current_contract_address(), &amount);
+        s.cash += amount;
+        storage::set_state(e, &s);
+        total_supply::mint(e, &from, shares);
+
+        Supply { from, amount, shares }.publish(e);
+        Ok(shares)
+    }
+
+    /// Burns `shares` mkUSDC of `to` and pays out their tUSDC value.
+    /// Limited by idle cash (lent-out tUSDC comes back as borrowers repay).
+    pub fn withdraw_supply(e: &Env, to: Address, shares: i128) -> Result<i128, MarketError> {
+        to.require_auth();
+        if shares <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+
+        let amount = mul_div_floor(shares, interest::total_assets(&s), total_supply::total_supply(e));
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        if amount > interest::available_cash(&s) {
+            return Err(MarketError::InsufficientLiquidity);
+        }
+
+        // burn (low-level: `to` already authorized above)
+        Base::update(e, Some(&to), None, shares);
+        total_supply::decrease_total_supply(e, shares);
+        emit_burn(e, &to, shares);
+
+        s.cash -= amount;
+        storage::set_state(e, &s);
+        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+
+        WithdrawSupply { to, amount, shares }.publish(e);
+        Ok(amount)
+    }
+
+    /// tUSDC per 1 mkUSDC, 1e12 scale. Grows as interest accrues.
+    pub fn share_price(e: &Env) -> i128 {
+        let supply = total_supply::total_supply(e);
+        if supply == 0 {
+            return INDEX_SCALE;
+        }
+        mul_div_floor(interest::total_assets(&Self::current_state(e)), INDEX_SCALE, supply)
     }
 
     // ------------------------------------------------------------ keeper / views
@@ -120,6 +231,10 @@ impl CreditMarket {
 // ---------------------------------------------------------------- internal helpers
 
 impl CreditMarket {
+    fn debt_token(e: &Env) -> TokenClient<'_> {
+        TokenClient::new(e, &storage::config(e).debt)
+    }
+
     fn current_state(e: &Env) -> MarketState {
         interest::accrued(&storage::state(e), &storage::rate(e), e.ledger().timestamp())
     }
@@ -138,6 +253,17 @@ impl CreditMarket {
         s
     }
 }
+
+/// mkUSDC: standard SEP-41 surface (balance, transfer, approve, decimals,
+/// name, symbol ...). Shares are freely transferable; they are only minted
+/// and burned by `supply` / `withdraw_supply`.
+#[contractimpl(contracttrait)]
+impl FungibleToken for CreditMarket {
+    type ContractType = Compose<(TotalSupply,)>;
+}
+
+#[contractimpl(contracttrait)]
+impl FungibleTotalSupply for CreditMarket {}
 
 /// Exposes get_owner, transfer_ownership, accept_ownership, renounce_ownership.
 #[contractimpl(contracttrait)]
