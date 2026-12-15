@@ -3,7 +3,7 @@
 use moku_types::{INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSISTENT_BUMP, PERSISTENT_THRESHOLD};
 use soroban_sdk::{Address, Env, contracttype};
 
-use crate::types::{Config, MarketState, Position, RateModel};
+use crate::types::{Auction, Config, MarketState, Position, RateModel, Redemption};
 
 #[contracttype]
 #[derive(Clone)]
@@ -18,6 +18,12 @@ pub enum DataKey {
     Paused,
     /// persistent: Position
     Position(Address),
+    /// persistent: Auction, while a borrower's auction runs
+    Auction(Address),
+    /// persistent: Redemption, per claim id until the queue pays
+    Redemption(u64),
+    /// persistent: i128 tUSDC owed to a borrower whose surplus transfer failed
+    Unclaimed(Address),
 }
 
 pub fn bump_instance(e: &Env) {
@@ -80,4 +86,69 @@ pub fn set_position(e: &Env, who: &Address, p: &Position) {
     e.storage()
         .persistent()
         .extend_ttl(&key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+}
+
+fn get_persistent<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(
+    e: &Env,
+    key: &DataKey,
+) -> Option<V> {
+    let value = e.storage().persistent().get::<DataKey, V>(key);
+    if value.is_some() {
+        e.storage()
+            .persistent()
+            .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+    }
+    value
+}
+
+fn set_persistent<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(
+    e: &Env,
+    key: &DataKey,
+    value: &V,
+) {
+    e.storage().persistent().set(key, value);
+    e.storage()
+        .persistent()
+        .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+}
+
+pub fn auction(e: &Env, borrower: &Address) -> Option<Auction> {
+    get_persistent(e, &DataKey::Auction(borrower.clone()))
+}
+
+pub fn set_auction(e: &Env, borrower: &Address, a: &Auction) {
+    set_persistent(e, &DataKey::Auction(borrower.clone()), a);
+}
+
+pub fn remove_auction(e: &Env, borrower: &Address) {
+    e.storage()
+        .persistent()
+        .remove(&DataKey::Auction(borrower.clone()));
+}
+
+pub fn redemption(e: &Env, claim_id: u64) -> Option<Redemption> {
+    get_persistent(e, &DataKey::Redemption(claim_id))
+}
+
+pub fn set_redemption(e: &Env, r: &Redemption) {
+    set_persistent(e, &DataKey::Redemption(r.claim_id), r);
+}
+
+pub fn remove_redemption(e: &Env, claim_id: u64) {
+    e.storage()
+        .persistent()
+        .remove(&DataKey::Redemption(claim_id));
+}
+
+pub fn unclaimed(e: &Env, who: &Address) -> i128 {
+    get_persistent(e, &DataKey::Unclaimed(who.clone())).unwrap_or(0)
+}
+
+pub fn set_unclaimed(e: &Env, who: &Address, amount: i128) {
+    let key = DataKey::Unclaimed(who.clone());
+    if amount == 0 {
+        e.storage().persistent().remove(&key);
+    } else {
+        set_persistent(e, &key, &amount);
+    }
 }

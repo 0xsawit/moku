@@ -88,6 +88,7 @@ impl CreditMarket {
                 cash: 0,
                 reserves: 0,
                 booked_collateral: 0,
+                in_redemption: 0,
                 last_accrual: e.ledger().timestamp(),
             },
         );
