@@ -19,7 +19,10 @@ pub mod types;
 
 pub use errors::MarketError;
 
-use moku_types::{HF_SCALE, INDEX_SCALE, RegistryClient, math::mul_div_floor};
+use moku_types::{
+    HF_SCALE, INDEX_SCALE, RegistryClient,
+    math::{mul_div_ceil, mul_div_floor},
+};
 use soroban_sdk::{
     Address, Env, MuxedAddress, String, contract, contractimpl, panic_with_error, token::TokenClient,
 };
@@ -31,8 +34,10 @@ use stellar_tokens::fungible::{
     total_supply::{self, FungibleTotalSupply, TotalSupply},
 };
 
-use crate::events::{Accrued, CollateralIn, CollateralOut, PositionFrozen, Supply, WithdrawSupply};
-use crate::types::{Config, MarketState, Position, PositionStatus, RateModel};
+use crate::events::{
+    Accrued, Borrow, CollateralIn, CollateralOut, PositionFrozen, Repay, Supply, WithdrawSupply,
+};
+use crate::types::{Account, Config, MarketState, Position, PositionStatus, RateModel};
 
 /// Shares minted to the market itself on the first supply, so the share
 /// price can't be inflated by donating to an empty vault (ERC-4626 trick).
@@ -259,6 +264,91 @@ impl CreditMarket {
         Ok(())
     }
 
+    // ------------------------------------------------------------ borrower: debt
+
+    /// Borrows `amount` tUSDC against the borrower's collateral, up to the
+    /// issuer's max LTV at the guard-oracle price.
+    pub fn borrow(e: &Env, borrower: Address, amount: i128) -> Result<(), MarketError> {
+        borrower.require_auth();
+        if storage::paused(e) {
+            return Err(MarketError::Paused);
+        }
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &borrower);
+
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &borrower, &pos)?;
+        guards::active(&pos)?;
+        guards::bond_ok(e, &cfg)?;
+        let params = guards::risk_params(e, &cfg);
+        let price = guards::price(e, &cfg)?;
+
+        let value = health::collateral_value(pos.collateral, price);
+        let debt_after = health::debt(&pos, &s) + amount;
+        if debt_after > health::borrow_limit(value, params.max_ltv_bps) {
+            return Err(MarketError::ExceedsBorrowLimit);
+        }
+        if interest::total_debt(&s) + amount > params.borrow_cap {
+            return Err(MarketError::BorrowCapReached);
+        }
+        if amount > interest::available_cash(&s) {
+            return Err(MarketError::InsufficientLiquidity);
+        }
+
+        // more shares for the same amount when rounding: against the borrower
+        let shares = mul_div_ceil(amount, INDEX_SCALE, s.borrow_index);
+        pos.debt_shares += shares;
+        s.total_debt_shares += shares;
+        s.cash -= amount;
+        storage::set_position(e, &borrower, &pos);
+        storage::set_state(e, &s);
+        Self::debt_token(e).transfer(&e.current_contract_address(), &borrower, &amount);
+
+        let debt_after = health::debt(&pos, &s);
+        let hf_after = health::health_factor(value, params.liq_threshold_bps, debt_after);
+        Borrow { borrower, amount, debt_after, hf_after }.publish(e);
+        Ok(())
+    }
+
+    /// `from` pays up to `amount` tUSDC of `on_behalf`'s debt; returns what
+    /// was repaid (capped at the debt). Never blocked: not by pause, freeze
+    /// or a missing oracle price.
+    pub fn repay(e: &Env, from: Address, on_behalf: Address, amount: i128) -> Result<i128, MarketError> {
+        from.require_auth();
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let mut pos = storage::position(e, &on_behalf);
+        let debt = health::debt(&pos, &s);
+        if debt == 0 {
+            return Err(MarketError::NoDebt);
+        }
+
+        let repaid = amount.min(debt);
+        let shares = if repaid == debt {
+            pos.debt_shares
+        } else {
+            // fewer shares burned when rounding: against the borrower
+            mul_div_floor(repaid, INDEX_SCALE, s.borrow_index)
+        };
+
+        Self::debt_token(e).transfer(&from, &e.current_contract_address(), &repaid);
+        pos.debt_shares -= shares;
+        s.total_debt_shares -= shares;
+        s.cash += repaid;
+        storage::set_position(e, &on_behalf, &pos);
+        storage::set_state(e, &s);
+
+        let debt_after = health::debt(&pos, &s);
+        Repay { borrower: on_behalf, payer: from, amount: repaid, debt_after }.publish(e);
+        Ok(repaid)
+    }
+
     // ------------------------------------------------------------ circuit breaker
 
     /// Issuer freezes or unfreezes one borrower's position (e.g. a sanctions
@@ -279,6 +369,44 @@ impl CreditMarket {
     /// Accrues interest up to now. Every state-changing call does this first.
     pub fn accrue(e: &Env) {
         Self::accrue_now(e);
+    }
+
+    /// A borrower's position with interest up to now, valued at the oracle
+    /// price. Fails with `OracleUnavailable` when there is no safe price.
+    pub fn account(e: &Env, who: Address) -> Account {
+        let s = Self::current_state(e);
+        let cfg = storage::config(e);
+        let pos = storage::position(e, &who);
+        let debt = health::debt(&pos, &s);
+
+        let (value, limit, hf, liq_px) = if pos.collateral == 0 && debt == 0 {
+            (0, 0, i128::MAX, 0)
+        } else {
+            let params = guards::risk_params(e, &cfg);
+            let price = guards::price(e, &cfg).unwrap_or_else(|err| panic_with_error!(e, err));
+            let value = health::collateral_value(pos.collateral, price);
+            (
+                value,
+                health::borrow_limit(value, params.max_ltv_bps),
+                health::health_factor(value, params.liq_threshold_bps, debt),
+                health::liquidation_price(pos.collateral, debt, params.liq_threshold_bps),
+            )
+        };
+
+        Account {
+            collateral: pos.collateral,
+            debt,
+            collateral_value: value,
+            borrow_limit: limit,
+            health_factor: hf,
+            liquidation_price: liq_px,
+            status: pos.status,
+            frozen: pos.frozen,
+        }
+    }
+
+    pub fn position(e: &Env, who: Address) -> Position {
+        storage::position(e, &who)
     }
 
     pub fn config(e: &Env) -> Config {
