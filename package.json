@@ -12,7 +12,8 @@
     "test:contracts": "cargo test",
     "testnet:deploy": "bash scripts/testnet/deploy.sh",
     "testnet:prices": "bash scripts/testnet/publish-prices.sh",
-    "testnet:borrow": "bash scripts/testnet/first-borrow.sh"
+    "testnet:borrow": "bash scripts/testnet/first-borrow.sh",
+    "demo": "bash scripts/demo/run.sh"
   },
   "workspaces": [
     "app",
