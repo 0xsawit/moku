@@ -1,6 +1,6 @@
-//! Integration tests: the real guard-oracle and issuer-registry contracts,
-//! a tTBILL SAC with AUTH_REQUIRED | AUTH_REVOCABLE | CLAWBACK flags and a
-//! mock tUSDC SAC.
+//! Integration tests: the real guard-oracle, issuer-registry and
+//! redemption-queue contracts, a tTBILL SAC with AUTH_REQUIRED |
+//! AUTH_REVOCABLE | CLAWBACK flags and a mock tUSDC SAC.
 
 extern crate std;
 
@@ -11,9 +11,10 @@ use guard_oracle::{
 };
 use issuer_registry::{IssuerRegistry, IssuerRegistryClient};
 use moku_types::{Asset, RiskParams};
+use redemption_queue::{RedemptionQueue, RedemptionQueueClient};
 use soroban_sdk::{
     Env, IntoVal, Symbol,
-    testutils::{Address as _, AuthorizedFunction, IssuerFlags, Ledger},
+    testutils::{Address as _, AuthorizedFunction, IssuerFlags, Ledger, StellarAssetContract},
     token::{StellarAssetClient, TokenClient},
     vec,
 };
@@ -55,11 +56,16 @@ struct T<'a> {
     pub_b: Address,
     borrower: Address,
     supplier: Address,
+    /// issuer-approved liquidator, authorized on tTBILL, holds 10_000 tUSDC
+    liq: Address,
     tbill: StellarAssetClient<'a>,
+    tbill_token: TokenClient<'a>,
     usdc: StellarAssetClient<'a>,
+    usdc_sac: StellarAssetContract,
     usdc_token: TokenClient<'a>,
     oracle: GuardOracleClient<'a>,
     registry: IssuerRegistryClient<'a>,
+    queue: RedemptionQueueClient<'a>,
     market: CreditMarketClient<'a>,
 }
 
@@ -75,7 +81,8 @@ fn push(id: u32, publisher: &Address, is_nav: bool) -> SourceCfg {
 }
 
 /// Mirrors the testnet setup order in docs/testnet-setup.md:
-/// flags, SACs, Moku contracts, set_authorized, register, supply, prices.
+/// flags, SACs, Moku contracts, set_authorized, register, liquidator,
+/// supply, prices.
 fn setup<'a>() -> T<'a> {
     let env = Env::default();
     env.mock_all_auths();
@@ -87,6 +94,7 @@ fn setup<'a>() -> T<'a> {
     let pub_b = Address::generate(&env);
     let borrower = Address::generate(&env);
     let supplier = Address::generate(&env);
+    let liq = Address::generate(&env);
 
     // tTBILL with real issuer controls; tUSDC is a plain mock
     let tbill_sac = env.register_stellar_asset_contract_v2(issuer.clone());
@@ -96,9 +104,8 @@ fn setup<'a>() -> T<'a> {
         .issuer()
         .set_flag(IssuerFlags::ClawbackEnabledFlag);
     let tbill = StellarAssetClient::new(&env, &tbill_sac.address());
-    let usdc_addr = env
-        .register_stellar_asset_contract_v2(Address::generate(&env))
-        .address();
+    let usdc_sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    let usdc_addr = usdc_sac.address();
     let usdc = StellarAssetClient::new(&env, &usdc_addr);
 
     let oracle = GuardOracleClient::new(&env, &env.register(GuardOracle, (&owner,)));
@@ -118,6 +125,14 @@ fn setup<'a>() -> T<'a> {
             ),
         ),
     );
+    let queue = RedemptionQueueClient::new(
+        &env,
+        &env.register(
+            RedemptionQueue,
+            (&owner, &registry.address, &oracle.address, &usdc_addr),
+        ),
+    );
+    queue.set_market(&market.address, &true);
 
     // oracle: USDC from two push publishers, tTBILL = NAV + 2 publishers in USDC
     let usdc_asset = Asset::Other(Symbol::new(&env, "USDC"));
@@ -158,21 +173,27 @@ fn setup<'a>() -> T<'a> {
         &issuer,
         &tbill.address,
         &soroban_sdk::String::from_str(&env, "Test T-Bill Fund"),
-        &Address::generate(&env),
+        &queue.address,
         &params(),
         &(5_000 * UNIT),
     );
 
-    // issuer authorizes the market and the borrower, then issues tTBILL
+    // issuer authorizes the market, queue, liquidator and borrower,
+    // allowlists the liquidator, then issues tTBILL
     tbill.set_authorized(&market.address, &true);
+    tbill.set_authorized(&queue.address, &true);
+    tbill.set_authorized(&liq, &true);
     tbill.set_authorized(&borrower, &true);
+    registry.set_liquidator(&tbill.address, &liq, &true);
     tbill.mint(&borrower, &(1_000 * UNIT));
+    usdc.mint(&liq, &(10_000 * UNIT));
 
     usdc.mint(&supplier, &(10_000 * UNIT));
     market.supply(&supplier, &(10_000 * UNIT));
 
     let t = T {
         usdc_token: TokenClient::new(&env, &usdc_addr),
+        tbill_token: TokenClient::new(&env, &tbill.address),
         env,
         owner,
         issuer,
@@ -180,10 +201,13 @@ fn setup<'a>() -> T<'a> {
         pub_b,
         borrower,
         supplier,
+        liq,
         tbill,
         usdc,
+        usdc_sac,
         oracle,
         registry,
+        queue,
         market,
     };
     set_prices(&t, ONE, ONE);
@@ -493,4 +517,158 @@ fn admin_functions_need_owner() {
     let _ = &t.owner;
     t.env.set_auths(&[]);
     t.market.set_paused(&true);
+}
+
+// ---------------------------------------------------------------- liquidation: Dutch auction
+
+/// Deposit 1_000 tTBILL, borrow `debt`, then the NAV (and both mock
+/// publishers) move to `nav`, as the demo does.
+fn open_and_drop(t: &T, debt: i128, nav: i128) {
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &debt);
+    advance(t, 1);
+    set_prices(t, ONE, nav);
+}
+
+#[test]
+fn approved_liquidator_wins_the_dutch_auction() {
+    // PRD demo A / worked example: 1000 tTBILL, 700 debt, price -15%
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(700 * UNIT));
+    let keeper = Address::generate(&t.env);
+    assert_eq!(
+        t.market.try_start_auction(&keeper, &t.borrower),
+        err(MarketError::PositionHealthy)
+    );
+
+    advance(&t, 1);
+    set_prices(&t, ONE, 85 * ONE / 100);
+    let hf = t.market.account(&t.borrower).health_factor;
+    assert!(hf < 10_000_000, "HF {hf} should be < 1");
+
+    let a = t.market.start_auction(&keeper, &t.borrower);
+    assert_eq!(a.end, a.start + 120);
+    assert_eq!(a.max_repay, t.market.debt_of(&t.borrower) / 2);
+    assert_eq!(
+        t.market.account(&t.borrower).status,
+        PositionStatus::InAuction
+    );
+    assert_eq!(
+        t.market.try_start_auction(&keeper, &t.borrower),
+        err(MarketError::AuctionActive)
+    );
+    // InAuction: no new borrows or withdrawals
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &UNIT),
+        err(MarketError::WrongStatus)
+    );
+
+    // a non-approved address is rejected
+    let mallory = Address::generate(&t.env);
+    t.tbill.set_authorized(&mallory, &true);
+    t.usdc.mint(&mallory, &(1_000 * UNIT));
+    assert_eq!(
+        t.market.try_bid(&mallory, &t.borrower, &(100 * UNIT)),
+        err(MarketError::NotApprovedLiquidator)
+    );
+
+    // the bonus rises: 60% of the window -> 3% of the 5% cap
+    assert_eq!(t.market.current_bonus_bps(&t.borrower), 0);
+    advance(&t, 72);
+    assert_eq!(t.market.current_bonus_bps(&t.borrower), 300);
+
+    let repay = a.max_repay;
+    let out = t.market.bid(&t.liq, &t.borrower, &repay);
+    // repay * 1.03 / 0.85
+    assert_eq!(
+        out,
+        health::collateral_for_repay(repay, 300, 85 * ONE / 100)
+    );
+    assert_eq!(t.tbill_token.balance(&t.liq), out);
+    assert_eq!(t.usdc_token.balance(&t.liq), 10_000 * UNIT - repay);
+
+    let acc = t.market.account(&t.borrower);
+    assert_eq!(acc.status, PositionStatus::Active); // auction closed
+    assert_eq!(acc.collateral, 1_000 * UNIT - out);
+    assert!(
+        acc.health_factor > 11_000_000,
+        "HF back above 1.1: {}",
+        acc.health_factor
+    );
+    assert_eq!(t.market.auction(&t.borrower), None);
+    assert_eq!(t.market.state().booked_collateral, acc.collateral);
+}
+
+#[test]
+fn bid_checks_close_factor_and_sac_authorization() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100); // HF 0.91
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &(a.max_repay + 1)),
+        err(MarketError::RepayExceedsCloseFactor)
+    );
+    t.tbill.set_authorized(&t.liq, &false);
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &(100 * UNIT)),
+        err(MarketError::LiquidatorNotAuthorized)
+    );
+    t.tbill.set_authorized(&t.liq, &true);
+
+    // a partial bid that leaves HF < 1 keeps the auction open
+    t.market.bid(&t.liq, &t.borrower, &(100 * UNIT));
+    let open = t.market.auction(&t.borrower).unwrap();
+    assert_eq!(open.repaid, 100 * UNIT);
+    assert_eq!(
+        t.market
+            .try_bid(&t.liq, &t.borrower, &(a.max_repay - 100 * UNIT + 1)),
+        err(MarketError::RepayExceedsCloseFactor)
+    );
+    // the rest of max_repay closes it
+    t.market
+        .bid(&t.liq, &t.borrower, &(a.max_repay - 100 * UNIT));
+    assert_eq!(t.market.auction(&t.borrower), None);
+}
+
+#[test]
+fn bid_takes_at_most_all_collateral() {
+    let t = setup();
+    // NAV crash to 0.30: 1000 tTBILL = 300 tUSDC against 700 debt
+    open_and_drop(&t, 700 * UNIT, 30 * ONE / 100);
+    let mut p = params();
+    p.close_factor_bps = 10_000;
+    t.registry.admin_set_risk_params(&t.tbill.address, &p);
+    t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 120); // full 5% bonus
+
+    let usdc_before = t.usdc_token.balance(&t.liq);
+    let out = t.market.bid(&t.liq, &t.borrower, &(700 * UNIT));
+    assert_eq!(out, 1_000 * UNIT);
+    // paid only what 1000 tTBILL is worth at a 5% bonus: 300 / 1.05
+    let paid = usdc_before - t.usdc_token.balance(&t.liq);
+    assert_eq!(
+        paid,
+        health::repay_for_collateral(1_000 * UNIT, 500, 30 * ONE / 100)
+    );
+    assert!(paid < 286 * UNIT);
+}
+
+#[test]
+fn frozen_or_unpriced_positions_are_not_auctioned() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    t.market.set_position_frozen(&t.borrower, &true);
+    assert_eq!(
+        t.market.try_start_auction(&t.liq, &t.borrower),
+        err(MarketError::AccountFrozen)
+    );
+    t.market.set_position_frozen(&t.borrower, &false);
+
+    advance(&t, 27 * 3_600); // every price is stale
+    assert_eq!(
+        t.market.try_start_auction(&t.liq, &t.borrower),
+        err(MarketError::OracleUnavailable)
+    );
 }
