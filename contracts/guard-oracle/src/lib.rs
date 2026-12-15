@@ -13,16 +13,18 @@
 mod config;
 mod events;
 mod hours;
+mod price;
+mod sources;
 mod storage;
 pub mod types;
 
-use moku_types::{Asset, OracleError, PriceData};
-use soroban_sdk::{Address, Env, Vec, contract, contractimpl, panic_with_error};
+use moku_types::{Asset, OracleError, PRICE_DECIMALS, PriceData};
+use soroban_sdk::{Address, Env, Symbol, Vec, contract, contractimpl, panic_with_error};
 use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
 
 use crate::events::{AssetRemoved, AssetSet, HoursSet, PricePushed, PublisherSet};
-use crate::types::{AssetCfg, Hours, MarketHours, SourceKind};
+use crate::types::{AssetCfg, Hours, MarketHours, PriceDetail, SourceKind};
 
 #[contract]
 pub struct GuardOracle;
@@ -165,6 +167,67 @@ impl GuardOracle {
         storage::set_pushed(e, &asset, source_id, &PriceData { price, timestamp });
         PricePushed { asset, source_id, price, timestamp }.publish(e);
         Ok(())
+    }
+
+    // ------------------------------------------------------------ reads used by Moku
+
+    /// Manipulation-resistant price (14 dp), or an error. credit-market calls
+    /// this for tTBILL and gets the price in USDC (`Quote::Asset`).
+    pub fn safe_price(e: &Env, asset: Asset) -> Result<PriceData, OracleError> {
+        price::evaluate(e, &asset).result
+    }
+
+    /// Latest issuer NAV in USD, at most 96 h old (redemption quotes).
+    pub fn nav(e: &Env, asset: Asset) -> Result<PriceData, OracleError> {
+        price::nav(e, &asset)
+    }
+
+    /// Everything behind a price, for the Oracle monitor. Never fails for a
+    /// supported asset: a refused price shows as `price = 0` plus `error`.
+    pub fn price_detail(e: &Env, asset: Asset) -> PriceDetail {
+        let eval = price::evaluate(e, &asset);
+        let (price, timestamp, error) = match eval.result {
+            Ok(p) => (p.price, p.timestamp, 0),
+            Err(OracleError::AssetNotSupported) => {
+                panic_with_error!(e, OracleError::AssetNotSupported)
+            }
+            Err(err) => (0, 0, err as u32),
+        };
+        PriceDetail {
+            price,
+            timestamp,
+            market_open: eval.market_open,
+            used: eval.used,
+            readings: eval.readings,
+            error,
+        }
+    }
+
+    // ------------------------------------------------------------ SEP-40 surface
+
+    /// SEP-40: prices are in USD (tTBILL is the exception: quoted in USDC,
+    /// see `asset_cfg(..).quote`).
+    pub fn base(e: &Env) -> Asset {
+        Asset::Other(Symbol::new(e, "USD"))
+    }
+
+    pub fn decimals(_e: &Env) -> u32 {
+        PRICE_DECIMALS
+    }
+
+    /// Seconds between Reflector updates; our push sources have no fixed cadence.
+    pub fn resolution(_e: &Env) -> u32 {
+        300
+    }
+
+    /// SEP-40: `safe_price` or `None`.
+    pub fn lastprice(e: &Env, asset: Asset) -> Option<PriceData> {
+        price::evaluate(e, &asset).result.ok()
+    }
+
+    /// SEP-40 history read. No history is kept, so always `None`.
+    pub fn price(_e: &Env, _asset: Asset, _timestamp: u64) -> Option<PriceData> {
+        None
     }
 
     // ------------------------------------------------------------ views
