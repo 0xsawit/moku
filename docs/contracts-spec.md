@@ -158,7 +158,7 @@ plus two mock publishers that act as independent checks:
 
 | Asset | Sources (testnet IDs in `docs/testnet-setup.md`) | Max age per source | Quorum |
 |---|---|---|---|
-| USDC/USD (debt asset; tUSDC is priced as USDC) | Reflector CEX/DEX `Other("USDC")`, RedStone adapter `"USDC"`, Chainlink USDC/USD `data_id 01a80ff2…` | Reflector 15 min, RedStone 24 h, Chainlink 24 h **[OPEN]** | 2 of 3 |
+| USDC/USD (debt asset; tUSDC is priced as USDC) | Reflector CEX/DEX `Other("USDC")`, RedStone adapter `"USDC"`, Chainlink USDC/USD `data_id 01a80ff2…` | Reflector 15 min, RedStone 24 h, Chainlink 24 h (decided) | 2 of 3 |
 | tTBILL/USD | issuer NAV (Push, `is_nav`) + mock publisher A + mock publisher B | NAV 26 h open / 96 h closed **[OPEN]**, mocks same | 2 of 3 |
 
 Why per-source ages: on testnet only Reflector updates every 5 min; RedStone and
@@ -728,7 +728,7 @@ reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 | 3 | Interest curve values | PRD says 2% base; app design says 1% / 7.05% at 80% kink / 20% at 100%, reserve 10%. Pick one |
 | 4 | NAV age while market closed | 26 h fails every weekend (Fri close → Mon open is ~65 h). Proposal: 96 h when closed, 26 h when open |
 | 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but no public feed prices tTBILL) |
-| 6 | USDC feed max age | Per source: Reflector 15 min, RedStone and Chainlink 24 h (PRD's single 15 min would fail quorum on testnet) |
+| 6 | USDC feed max age | **Decided:** per source: Reflector 15 min, RedStone and Chainlink 24 h (PRD's single 15 min would fail quorum on testnet) |
 | 7 | Redemption: all collateral or only unfilled part | All collateral (simpler); surplus returned to borrower |
 | 8 | Redemption shortfall | Drawn from issuer bond |
 | 9 | Issuer never settles | `force_settle` from bond after deadline |
