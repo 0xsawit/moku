@@ -84,7 +84,7 @@ out round down).
     pub redemption_fee_bps: u32,       // 50
     pub settle_deadline_secs: u64,     // 259_200 = 3 days (demo 300)
     pub borrow_cap: i128,              // 100_000e7 (demo 10_000e7)
-    pub min_bond: i128,                // 50_000e7 (demo 5_000e7) [OPEN: PRD says "proposed"]
+    pub min_bond: i128,                // 50_000e7 (demo 5_000e7) (default; PRD marks it "proposed")
 }
 ```
 
