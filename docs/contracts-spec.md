@@ -1,6 +1,8 @@
 # Moku contract interface spec
 
-Status: **v0.3 (2026-12-15)**, interface only, no implementation. Decisions Harun made
+Status: **v0.4 (2026-12-15)**. guard-oracle, issuer-registry and the borrow path of
+credit-market are implemented (PR #4); where the code differs from this text, see
+section 8. Decisions Harun made
 on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
@@ -765,3 +767,29 @@ Rows without **Decided** are defaults; change them in review if needed.
 | 10 | Issuer changing risk params with open loans | **Decided:** issuer may only lower LTV / threshold; raising needs admin |
 | 11 | Bond minimum | 50,000 (demo 5,000), still marked "proposed" in the PRD |
 | 12 | Shared types crate | New `contracts/moku-types` lib crate (not a contract) |
+
+---
+
+## 8. Implementation notes (v0.4, PR #4)
+
+Differences between the code and the sections above, and why.
+
+| Where | Spec said | Code does | Why |
+|---|---|---|---|
+| oracle `AssetCfg.hours` / `quote` | `Option<MarketHours>` / `Option<Asset>` | enums `Hours::{AlwaysOpen, Window(MarketHours)}` and `Quote::{Usd, Asset(Asset)}` | soroban-sdk 28 testutils can't convert `Option<custom type>` struct fields |
+| oracle `SourceKind` | struct-like variants | tuple variants over small structs (`Sep40(Sep40Source)`, ...) | `#[contracttype]` enums only allow tuple variants |
+| oracle `Sep40Source` | `{contract, asset}` | adds `decimals` | any SEP-40 feed can be normalized without an extra `decimals()` call per read |
+| oracle `MarketHours.weekdays_mask` | `u8` | `u32` | `u8` is not a Soroban value type |
+| oracle `SourceStatus` | `Error` | `Failed`, plus `Ignored` (fresh but unused while the market is closed) | `Error` clashes with the generated error type |
+| oracle `PriceDetail` | no error field | `error: u32` (OracleError code, 0 = ok) | the monitor UI can show why a price was refused |
+| oracle | | `nav(asset)`: latest NAV in USD, max 96 h old | redemption quotes are at NAV, no haircut |
+| oracle `set_asset` | | rejects: quorum > sources, duplicate source ids, more than one NAV source, trading hours without a NAV source | the closed-market path needs exactly one NAV |
+| registry `set_risk_params` | issuer may only lower LTV / threshold | also: issuer may only **raise** `min_bond` | **Decided by Harun 2026-12-15**: otherwise the issuer could lower `min_bond` and withdraw the bond |
+| errors | | oracle `InvalidConfig` (9), registry `InvalidAmount` (10), market `NoDebt` (23), `InvalidRateModel` (24) | |
+| market | | views `debt_of(who)` (no price needed), `position(who)`, `config()`, `rate_model()`, `total_debt()`; `Account.frozen` | UI and scripts |
+| market `withdraw_supply` limit | "limited by cash" | limited by `cash - reserves` | reserves belong to the protocol |
+| market `supply` dead shares | "mint 1_000 dead shares to the contract" | the first supplier receives `amount - 1_000` shares, the market holds 1_000 | same effect, no unbacked shares |
+
+Testnet setup (scripts/testnet/deploy.sh): tTBILL uses NYSE hours (Mon-Fri 13:30-20:00 UTC),
+so outside them the collateral is priced at NAV - 2% and the borrow limit for 1,000 tTBILL
+is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it works either way.
