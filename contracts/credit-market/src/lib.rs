@@ -363,6 +363,12 @@ impl CreditMarket {
     /// `from` pays up to `amount` tUSDC of `on_behalf`'s debt; returns what
     /// was repaid (capped at the debt). Never blocked: not by pause, freeze
     /// or a missing oracle price.
+    ///
+    /// To repay everything, pass a bit more than `debt_of`: the market takes
+    /// exactly `amount` and refunds what is left over. (The payer signs the
+    /// exact transfer amount when the tx is simulated, and interest keeps
+    /// accruing until it executes, so taking `min(amount, debt)` would make
+    /// the signature stale.)
     pub fn repay(
         e: &Env,
         from: Address,
@@ -388,7 +394,7 @@ impl CreditMarket {
             mul_div_floor(repaid, INDEX_SCALE, s.borrow_index)
         };
 
-        Self::debt_token(e).transfer(&from, e.current_contract_address(), &repaid);
+        Self::take_exact(e, &from, amount, repaid);
         pos.debt_shares -= shares;
         s.total_debt_shares -= shares;
         s.cash += repaid;
@@ -553,7 +559,8 @@ impl CreditMarket {
     /// An issuer-approved liquidator repays `repay` tUSDC of the borrower's
     /// debt and receives tTBILL worth `repay * (1 + bonus)`. Returns the
     /// tTBILL sent. If the collateral can't cover that, the liquidator gets
-    /// all of it and pays proportionally less. The auction closes once
+    /// all of it and pays proportionally less (the market takes `repay` and
+    /// refunds the difference, see `repay`). The auction closes once
     /// `max_repay` is reached or the health factor is back to >= 1.
     pub fn bid(
         e: &Env,
@@ -588,6 +595,7 @@ impl CreditMarket {
         let price = guards::price(e, &cfg)?;
         let bonus = health::bonus_bps(params.max_bonus_bps, a.start, a.end, e.ledger().timestamp());
 
+        let requested = repay;
         let mut repay = repay.min(debt);
         let mut out = health::collateral_for_repay(repay, bonus, price);
         if out > pos.collateral {
@@ -605,7 +613,7 @@ impl CreditMarket {
         } else {
             mul_div_floor(repay, INDEX_SCALE, s.borrow_index)
         };
-        Self::debt_token(e).transfer(&liquidator, e.current_contract_address(), &repay);
+        Self::take_exact(e, &liquidator, requested, repay);
         pos.debt_shares -= shares;
         s.total_debt_shares -= shares;
         s.cash += repay;
@@ -902,6 +910,17 @@ impl CreditMarket {
 impl CreditMarket {
     fn debt_token(e: &Env) -> TokenClient<'_> {
         TokenClient::new(e, &storage::config(e).debt)
+    }
+
+    /// Takes exactly `signed` tUSDC from `payer` (the amount they signed for)
+    /// and refunds what `used` didn't need.
+    fn take_exact(e: &Env, payer: &Address, signed: i128, used: i128) {
+        let market = e.current_contract_address();
+        let token = Self::debt_token(e);
+        token.transfer(payer, &market, &signed);
+        if signed > used {
+            token.transfer(&market, payer, &(signed - used));
+        }
     }
 
     /// Interest-bearing debt, or the frozen debt while `InRedemption`.
