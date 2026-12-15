@@ -12,16 +12,17 @@
 
 mod config;
 mod events;
+mod hours;
 mod storage;
 pub mod types;
 
-use moku_types::Asset;
+use moku_types::{Asset, OracleError, PriceData};
 use soroban_sdk::{Address, Env, Vec, contract, contractimpl, panic_with_error};
 use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
 
-use crate::events::{AssetRemoved, AssetSet};
-use crate::types::AssetCfg;
+use crate::events::{AssetRemoved, AssetSet, HoursSet, PricePushed, PublisherSet};
+use crate::types::{AssetCfg, Hours, MarketHours, SourceKind};
 
 #[contract]
 pub struct GuardOracle;
@@ -66,7 +67,116 @@ impl GuardOracle {
         AssetRemoved { asset }.publish(e);
     }
 
+    // ------------------------------------------------------------ asset admin (issuer)
+
+    pub fn set_market_hours(e: &Env, asset: Asset, hours: MarketHours) {
+        storage::bump_instance(e);
+        storage::asset_admin(e, &asset).require_auth();
+        if let Err(err) = config::validate_hours(&hours) {
+            panic_with_error!(e, err);
+        }
+        let mut cfg = storage::cfg(e, &asset);
+        if !Self::has_nav(&cfg) {
+            panic_with_error!(e, OracleError::InvalidConfig);
+        }
+        cfg.hours = Hours::Window(hours.clone());
+        storage::set_cfg(e, &asset, &cfg);
+        HoursSet { asset, hours }.publish(e);
+    }
+
+    /// Holiday / incident switch: closes the market now, so only the NAV
+    /// (minus the haircut) prices the asset.
+    pub fn set_force_closed(e: &Env, asset: Asset, closed: bool) {
+        storage::bump_instance(e);
+        storage::asset_admin(e, &asset).require_auth();
+        let mut cfg = storage::cfg(e, &asset);
+        let Hours::Window(mut hours) = cfg.hours else {
+            panic_with_error!(e, OracleError::InvalidConfig);
+        };
+        hours.force_closed = closed;
+        cfg.hours = Hours::Window(hours.clone());
+        storage::set_cfg(e, &asset, &cfg);
+        HoursSet { asset, hours }.publish(e);
+    }
+
+    /// Replaces the publisher of a Push source (e.g. rotate the NAV key).
+    pub fn set_publisher(e: &Env, asset: Asset, source_id: u32, publisher: Address) {
+        storage::bump_instance(e);
+        storage::asset_admin(e, &asset).require_auth();
+        let mut cfg = storage::cfg(e, &asset);
+        let mut found = false;
+        for i in 0..cfg.sources.len() {
+            let mut src = cfg.sources.get_unchecked(i);
+            if src.id == source_id
+                && let SourceKind::Push(mut push) = src.kind
+            {
+                push.publisher = publisher.clone();
+                src.kind = SourceKind::Push(push);
+                cfg.sources.set(i, src);
+                found = true;
+            }
+        }
+        if !found {
+            panic_with_error!(e, OracleError::UnknownSource);
+        }
+        storage::set_cfg(e, &asset, &cfg);
+        PublisherSet { asset, source_id, publisher }.publish(e);
+    }
+
+    // ------------------------------------------------------------ publishers
+
+    /// Pushes a price (14 decimals, USD) for a Push source. The issuer NAV is
+    /// just `publish` on the source flagged `is_nav`.
+    pub fn publish(
+        e: &Env,
+        publisher: Address,
+        asset: Asset,
+        source_id: u32,
+        price: i128,
+        timestamp: u64,
+    ) -> Result<(), OracleError> {
+        publisher.require_auth();
+        storage::bump_instance(e);
+        let cfg = storage::try_cfg(e, &asset).ok_or(OracleError::AssetNotSupported)?;
+
+        let src = cfg
+            .sources
+            .iter()
+            .find(|s| s.id == source_id)
+            .ok_or(OracleError::UnknownSource)?;
+        let SourceKind::Push(push) = src.kind else {
+            return Err(OracleError::UnknownSource);
+        };
+        if push.publisher != publisher {
+            return Err(OracleError::NotPublisher);
+        }
+        if price <= 0 {
+            return Err(OracleError::InvalidPrice);
+        }
+        if timestamp > e.ledger().timestamp() {
+            return Err(OracleError::TimestampInFuture);
+        }
+        if let Some(last) = storage::pushed(e, &asset, source_id)
+            && timestamp <= last.timestamp
+        {
+            return Err(OracleError::TimestampNotIncreasing);
+        }
+
+        storage::set_pushed(e, &asset, source_id, &PriceData { price, timestamp });
+        PricePushed { asset, source_id, price, timestamp }.publish(e);
+        Ok(())
+    }
+
     // ------------------------------------------------------------ views
+
+    pub fn is_market_open(e: &Env, asset: Asset) -> bool {
+        hours::is_open(&storage::cfg(e, &asset).hours, e.ledger().timestamp())
+    }
+
+    /// Last value pushed by a Push source, unchecked (for the monitor UI).
+    pub fn pushed_price(e: &Env, asset: Asset, source_id: u32) -> Option<PriceData> {
+        storage::pushed(e, &asset, source_id)
+    }
 
     pub fn asset_cfg(e: &Env, asset: Asset) -> AssetCfg {
         storage::cfg(e, &asset)
@@ -79,6 +189,14 @@ impl GuardOracle {
     /// SEP-40: every configured asset.
     pub fn assets(e: &Env) -> Vec<Asset> {
         storage::assets(e)
+    }
+}
+
+impl GuardOracle {
+    fn has_nav(cfg: &AssetCfg) -> bool {
+        cfg.sources
+            .iter()
+            .any(|s| matches!(s.kind, SourceKind::Push(ref p) if p.is_nav))
     }
 }
 
