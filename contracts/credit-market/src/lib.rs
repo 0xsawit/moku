@@ -973,19 +973,22 @@ impl CreditMarket {
     }
 
     /// Accrue, store and return the fresh state.
+    ///
+    /// The state is written even when nothing accrued. Otherwise a call
+    /// simulated in the same second as the last accrual would only read the
+    /// instance, and fail when it runs a ledger later and does write it
+    /// ("access outside the footprint").
     fn accrue_now(e: &Env) -> MarketState {
         storage::bump_instance(e);
         let before = storage::state(e);
         let s = Self::current_state(e);
-        if s != before {
-            storage::set_state(e, &s);
-            if s.borrow_index != before.borrow_index {
-                Accrued {
-                    borrow_index: s.borrow_index,
-                    reserves: s.reserves,
-                }
-                .publish(e);
+        storage::set_state(e, &s);
+        if s.borrow_index != before.borrow_index {
+            Accrued {
+                borrow_index: s.borrow_index,
+                reserves: s.reserves,
             }
+            .publish(e);
         }
         s
     }
