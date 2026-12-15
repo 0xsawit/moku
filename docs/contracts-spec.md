@@ -82,6 +82,7 @@ out round down).
     pub max_bonus_bps: u32,            // 500
     pub auction_window_secs: u64,      // 1800 (demo 120)
     pub redemption_fee_bps: u32,       // 50
+    pub settle_deadline_secs: u64,     // 259_200 = 3 days (demo 300)
     pub borrow_cap: i128,              // 100_000e7 (demo 10_000e7)
     pub min_bond: i128,                // 50_000e7 (demo 5_000e7) [OPEN: PRD says "proposed"]
 }
@@ -310,8 +311,9 @@ fn set_liquidator(e, asset: Address, who: Address, allowed: bool); // issuer
 fn set_redemption_queue(e, asset: Address, queue: Address); // issuer
 
 // --- market-only ---
-fn draw_bond(e, asset: Address, amount: i128, to: Address) -> i128;
-//   Market(asset).require_auth(); pays min(amount, bond); returns paid amount
+fn draw_bond(e, caller: Address, asset: Address, amount: i128, to: Address) -> i128;
+//   caller.require_auth() where caller is Market(asset) or IssuerInfo.redemption_queue
+//   (queue needs it for force_settle); pays min(amount, bond); returns paid amount
 
 // --- views ---
 fn issuer_info(e, asset: Address) -> IssuerInfo;
@@ -523,7 +525,7 @@ borrower's collateral to `redemption_queue.enqueue(...)`, freezes the debt amoun
 unfilled part.
 
 `on_redemption_settled(claim_id, usdc)`: repay debt from `usdc`; surplus → borrower;
-shortfall → `registry.draw_bond(...)` **[OPEN]**, else socialized as bad debt; status `Closed`.
+shortfall → `registry.draw_bond(...)` (decided), and only what the bond can't cover is bad debt; status `Closed`.
 
 ### `reconcile(borrower)` and clawback attribution  (decided 2026-12-15: option A)
 
@@ -542,7 +544,7 @@ market address does not say *whose* tTBILL was taken. Detection is easy
 - **C. Per-borrower escrow contract.** Each borrower's collateral in its own sub-account
   contract; clawback targets it directly. Exact, but more contracts and deploy cost.
 
-After attribution (any option): `debt_to_cover = debt`, `paid = registry.draw_bond(collateral,
+After attribution (any option): `debt_to_cover = debt`, `paid = registry.draw_bond(market, collateral,
 debt_to_cover, market)`, remaining collateral (if partial clawback) returned to the
 borrower when unfrozen **[OPEN]**, `booked_collateral -= taken`, status `Impaired` → `Closed`
 when fully covered. If bond can't cover: remaining debt becomes bad debt
@@ -628,6 +630,7 @@ back in USDC at NAV minus fee.
     pub created: u64,
     pub status: ClaimStatus,
     pub paid: i128,             // tUSDC paid at settle
+    pub forced: bool,           // true when paid from the bond via force_settle
 }
 ```
 
@@ -656,20 +659,25 @@ fn settle(e, claim_id: u64);
 //   issuer (registry.issuer_info(asset).issuer).require_auth()
 //   pays quote() tUSDC issuer -> market, tTBILL queue -> issuer,
 //   calls market.on_redemption_settled(claim_id, paid)
+fn force_settle(e, claim_id: u64);
+//   anyone; requires now >= claim.created + settle_deadline_secs and status Pending
+//   paid = registry.draw_bond(queue, asset, quote(), market)  (may be < quote if bond is short)
+//   tTBILL queue -> issuer (the issuer paid through its bond, so it gets the collateral)
+//   calls market.on_redemption_settled(claim_id, paid); status Settled, forced = true
 fn claim(e, claim_id: u64) -> Claim;
 fn pending(e, asset: Address) -> Vec<u64>;            // small list, fine for demo
 ```
 
-**[OPEN]** settle deadline: what if the issuer never settles? Proposal: after
-`settle_deadline` (e.g. 3 days, demo 5 min) anyone can call `force_settle`, which
-draws `quote()` from the issuer bond. Adds a strong guarantee for suppliers, small code.
+Decided 2026-12-15: if the issuer doesn't settle before `settle_deadline_secs`
+(3 days, demo 5 min), anyone calls `force_settle` and the issuer bond pays. Suppliers
+never wait on the issuer forever.
 
 ### Events
 
 | Event | Topics | Data |
 |---|---|---|
 | `enqueued` | claim_id, market | borrower, amount |
-| `settled` | claim_id | paid, nav |
+| `settled` | claim_id | paid, nav, forced |
 
 ### Errors (`QueueError`)
 
@@ -680,6 +688,7 @@ draws `quote()` from the issuer bond. Adds a strong guarantee for suppliers, sma
 | 3 | `AlreadySettled` |
 | 4 | `NavUnavailable` |
 | 5 | `NotIssuer` |
+| 6 | `DeadlineNotReached` |
 
 ---
 
@@ -739,8 +748,8 @@ reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 | 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but no public feed prices tTBILL) |
 | 6 | USDC feed max age | **Decided:** per source: Reflector 15 min, RedStone and Chainlink 24 h (PRD's single 15 min would fail quorum on testnet) |
 | 7 | Redemption: all collateral or only unfilled part | All collateral (simpler); surplus returned to borrower |
-| 8 | Redemption shortfall | Drawn from issuer bond |
-| 9 | Issuer never settles | `force_settle` from bond after deadline |
+| 8 | Redemption shortfall | **Decided:** drawn from issuer bond |
+| 9 | Issuer never settles | **Decided:** `force_settle` from bond after deadline |
 | 10 | Issuer changing risk params with open loans | Issuer may only lower LTV / threshold |
 | 11 | Bond minimum | 50,000 (demo 5,000), still "proposed" in PRD |
 | 12 | Shared types crate | New `contracts/moku-types` lib crate (not a contract) |
