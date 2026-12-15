@@ -306,7 +306,8 @@ fn register_issuer(e, issuer: Address, asset: Address, name: String,
 //   transfers `bond` tUSDC issuer -> registry; bond >= params.min_bond
 fn post_bond(e, asset: Address, amount: i128);              // top up, anyone may pay? [OPEN] proposal: issuer only
 fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond
-fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges
+fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges; LTV/threshold may only go down
+fn admin_set_risk_params(e, asset: Address, params: RiskParams); // only_owner; may raise LTV/threshold
 fn set_liquidator(e, asset: Address, who: Address, allowed: bool); // issuer
 fn set_redemption_queue(e, asset: Address, queue: Address); // issuer
 
@@ -325,9 +326,10 @@ fn bond_ok(e, asset: Address) -> bool;                      // active && bond >=
 
 Param validation in `set_risk_params`: `max_ltv < liq_threshold <= 9500`,
 `close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window >= 60`,
-`redemption_fee <= 500`. **[OPEN]** Should the issuer be able to change risk params
-at all while loans are open (PRD says issuer sets them)? Proposal: yes, but
-`max_ltv` / `liq_threshold` can only be *lowered* by the issuer; raising needs admin.
+`redemption_fee <= 500`. Decided 2026-12-15: the issuer may only **lower**
+`max_ltv_bps` and `liq_threshold_bps` (`ParamIncreaseNeedsAdmin` otherwise); raising
+them goes through `admin_set_risk_params` (only_owner). Other fields stay issuer-set
+within the ranges above.
 
 ### Events
 
@@ -352,6 +354,7 @@ at all while loans are open (PRD says issuer sets them)? Proposal: yes, but
 | 6 | `NotMarket` |
 | 7 | `InsufficientBond` |
 | 8 | `IssuerInactive` |
+| 9 | `ParamIncreaseNeedsAdmin` |
 
 ---
 
@@ -750,6 +753,6 @@ reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 | 7 | Redemption: all collateral or only unfilled part | All collateral (simpler); surplus returned to borrower |
 | 8 | Redemption shortfall | **Decided:** drawn from issuer bond |
 | 9 | Issuer never settles | **Decided:** `force_settle` from bond after deadline |
-| 10 | Issuer changing risk params with open loans | Issuer may only lower LTV / threshold |
+| 10 | Issuer changing risk params with open loans | **Decided:** issuer may only lower LTV / threshold; raising needs admin |
 | 11 | Bond minimum | 50,000 (demo 5,000), still "proposed" in PRD |
 | 12 | Shared types crate | New `contracts/moku-types` lib crate (not a contract) |
