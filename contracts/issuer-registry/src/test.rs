@@ -1,12 +1,290 @@
-#![cfg(test)]
+extern crate std;
+
 use super::*;
-use soroban_sdk::{Env, testutils::Address as _};
+use soroban_sdk::{
+    Env, IntoVal, String, Symbol,
+    testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation},
+    token::{StellarAssetClient, TokenClient},
+};
+
+const UNIT: i128 = 10_000_000; // 1 token, 7 decimals
+
+fn demo_params() -> RiskParams {
+    RiskParams {
+        max_ltv_bps: 7_000,
+        liq_threshold_bps: 8_000,
+        close_factor_bps: 5_000,
+        max_bonus_bps: 500,
+        auction_window_secs: 120,
+        redemption_fee_bps: 50,
+        settle_deadline_secs: 300,
+        borrow_cap: 10_000 * UNIT,
+        min_bond: 5_000 * UNIT,
+    }
+}
+
+struct Setup<'a> {
+    env: Env,
+    owner: Address,
+    issuer: Address,
+    tbill: Address,
+    usdc: TokenClient<'a>,
+    queue: Address,
+    registry: IssuerRegistryClient<'a>,
+}
+
+fn setup<'a>() -> Setup<'a> {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let owner = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let usdc_admin = Address::generate(&env);
+
+    // tTBILL: SAC admin is the issuer. tUSDC: mock, minted freely.
+    let tbill = env
+        .register_stellar_asset_contract_v2(issuer.clone())
+        .address();
+    let usdc = env.register_stellar_asset_contract_v2(usdc_admin).address();
+    StellarAssetClient::new(&env, &usdc).mint(&issuer, &(20_000 * UNIT));
+
+    let id = env.register(IssuerRegistry, (&owner, &usdc));
+    let registry = IssuerRegistryClient::new(&env, &id);
+    let queue = Address::generate(&env);
+
+    Setup {
+        usdc: TokenClient::new(&env, &usdc),
+        env,
+        owner,
+        issuer,
+        tbill,
+        queue,
+        registry,
+    }
+}
+
+fn register(s: &Setup, bond: i128) {
+    s.registry.register_issuer(
+        &s.issuer,
+        &s.tbill,
+        &String::from_str(&s.env, "Test T-Bill Fund"),
+        &s.queue,
+        &demo_params(),
+        &bond,
+    );
+}
 
 #[test]
-fn sets_owner() {
-    let env = Env::default();
-    let owner = Address::generate(&env);
-    let id = env.register(IssuerRegistry, (&owner,));
-    let client = IssuerRegistryClient::new(&env, &id);
-    assert_eq!(client.get_owner(), Some(owner));
+fn constructor_sets_owner_and_bond_token() {
+    let s = setup();
+    assert_eq!(s.registry.get_owner(), Some(s.owner.clone()));
+    assert_eq!(s.registry.bond_token(), s.usdc.address);
+}
+
+#[test]
+fn register_issuer_takes_bond() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    // the issuer signed it
+    assert_eq!(
+        s.env.auths()[0],
+        (
+            s.issuer.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    s.registry.address.clone(),
+                    Symbol::new(&s.env, "register_issuer"),
+                    (
+                        &s.issuer,
+                        &s.tbill,
+                        String::from_str(&s.env, "Test T-Bill Fund"),
+                        &s.queue,
+                        demo_params(),
+                        5_000 * UNIT,
+                    )
+                        .into_val(&s.env),
+                )),
+                sub_invocations: std::vec![AuthorizedInvocation {
+                    function: AuthorizedFunction::Contract((
+                        s.usdc.address.clone(),
+                        Symbol::new(&s.env, "transfer"),
+                        (&s.issuer, &s.registry.address, 5_000 * UNIT).into_val(&s.env),
+                    )),
+                    sub_invocations: std::vec![],
+                }],
+            }
+        )
+    );
+
+    assert_eq!(s.usdc.balance(&s.registry.address), 5_000 * UNIT);
+    assert_eq!(s.registry.bond_balance(&s.tbill), 5_000 * UNIT);
+    assert_eq!(s.registry.risk_params(&s.tbill), demo_params());
+    let info = s.registry.issuer_info(&s.tbill);
+    assert_eq!(info.issuer, s.issuer);
+    assert_eq!(info.redemption_queue, s.queue);
+    assert!(info.active);
+    assert!(s.registry.bond_ok(&s.tbill));
+}
+
+#[test]
+fn register_rejects_non_issuer() {
+    let s = setup();
+    let stranger = Address::generate(&s.env);
+    let res = s.registry.try_register_issuer(
+        &stranger,
+        &s.tbill,
+        &String::from_str(&s.env, "Fake"),
+        &s.queue,
+        &demo_params(),
+        &(5_000 * UNIT),
+    );
+    assert_eq!(res, Err(Ok(RegistryError::NotAssetIssuer)));
+}
+
+#[test]
+fn register_rejects_small_bond_bad_params_and_duplicates() {
+    let s = setup();
+    let name = String::from_str(&s.env, "Fund");
+
+    let res = s.registry.try_register_issuer(
+        &s.issuer,
+        &s.tbill,
+        &name,
+        &s.queue,
+        &demo_params(),
+        &(4_999 * UNIT),
+    );
+    assert_eq!(res, Err(Ok(RegistryError::BondBelowMinimum)));
+
+    let mut bad = demo_params();
+    bad.max_ltv_bps = 8_000; // must be below the threshold
+    let res =
+        s.registry
+            .try_register_issuer(&s.issuer, &s.tbill, &name, &s.queue, &bad, &(5_000 * UNIT));
+    assert_eq!(res, Err(Ok(RegistryError::InvalidParams)));
+
+    register(&s, 5_000 * UNIT);
+    let res = s.registry.try_register_issuer(
+        &s.issuer,
+        &s.tbill,
+        &name,
+        &s.queue,
+        &demo_params(),
+        &(5_000 * UNIT),
+    );
+    assert_eq!(res, Err(Ok(RegistryError::AlreadyRegistered)));
+}
+
+#[test]
+fn issuer_can_only_make_params_safer() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    // lower LTV and threshold, raise min bond: allowed
+    let mut safer = demo_params();
+    safer.max_ltv_bps = 6_000;
+    safer.liq_threshold_bps = 7_500;
+    safer.min_bond = 5_000 * UNIT;
+    s.registry.set_risk_params(&s.tbill, &safer);
+    assert_eq!(s.registry.risk_params(&s.tbill), safer);
+
+    // raising LTV back needs the admin
+    let res = s.registry.try_set_risk_params(&s.tbill, &demo_params());
+    assert_eq!(res, Err(Ok(RegistryError::ParamIncreaseNeedsAdmin)));
+
+    // lowering min_bond needs the admin (decided 2026-12-15)
+    let mut lower_bond = safer.clone();
+    lower_bond.min_bond = 0;
+    let res = s.registry.try_set_risk_params(&s.tbill, &lower_bond);
+    assert_eq!(res, Err(Ok(RegistryError::ParamIncreaseNeedsAdmin)));
+
+    // the admin may do both
+    s.registry.admin_set_risk_params(&s.tbill, &demo_params());
+    assert_eq!(s.registry.risk_params(&s.tbill), demo_params());
+}
+
+#[test]
+fn bond_top_up_and_withdraw_keeps_minimum() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    s.registry.post_bond(&s.tbill, &(2_000 * UNIT));
+    assert_eq!(s.registry.bond_balance(&s.tbill), 7_000 * UNIT);
+
+    s.registry.withdraw_bond(&s.tbill, &(2_000 * UNIT));
+    assert_eq!(s.registry.bond_balance(&s.tbill), 5_000 * UNIT);
+
+    let res = s.registry.try_withdraw_bond(&s.tbill, &1);
+    assert_eq!(res, Err(Ok(RegistryError::BondBelowMinimum)));
+    assert_eq!(s.usdc.balance(&s.issuer), 15_000 * UNIT);
+}
+
+#[test]
+fn only_market_or_queue_can_draw_bond() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let market = Address::generate(&s.env);
+    let stranger = Address::generate(&s.env);
+    let to = Address::generate(&s.env);
+
+    let res = s
+        .registry
+        .try_draw_bond(&market, &s.tbill, &(100 * UNIT), &to);
+    assert_eq!(res, Err(Ok(RegistryError::NotMarket))); // market not wired yet
+
+    s.registry.set_market(&s.tbill, &market);
+    assert_eq!(
+        s.registry
+            .draw_bond(&market, &s.tbill, &(1_000 * UNIT), &to),
+        1_000 * UNIT
+    );
+    assert_eq!(s.usdc.balance(&to), 1_000 * UNIT);
+    assert!(!s.registry.bond_ok(&s.tbill)); // 4_000 < min 5_000
+
+    // the queue may draw too, and a draw is capped at what is left
+    assert_eq!(
+        s.registry
+            .draw_bond(&s.queue, &s.tbill, &(9_000 * UNIT), &to),
+        4_000 * UNIT
+    );
+    assert_eq!(s.registry.bond_balance(&s.tbill), 0);
+    assert_eq!(s.registry.draw_bond(&market, &s.tbill, &UNIT, &to), 0);
+
+    let res = s.registry.try_draw_bond(&stranger, &s.tbill, &UNIT, &to);
+    assert_eq!(res, Err(Ok(RegistryError::NotMarket)));
+}
+
+#[test]
+fn liquidators_and_kill_switch() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let liq = Address::generate(&s.env);
+
+    assert!(!s.registry.is_liquidator(&s.tbill, &liq));
+    s.registry.set_liquidator(&s.tbill, &liq, &true);
+    assert!(s.registry.is_liquidator(&s.tbill, &liq));
+    s.registry.set_liquidator(&s.tbill, &liq, &false);
+    assert!(!s.registry.is_liquidator(&s.tbill, &liq));
+
+    s.registry.set_active(&s.tbill, &false);
+    assert!(!s.registry.bond_ok(&s.tbill));
+    s.registry.set_active(&s.tbill, &true);
+    assert!(s.registry.bond_ok(&s.tbill));
+}
+
+#[test]
+fn unknown_asset_is_not_ok() {
+    let s = setup();
+    assert!(!s.registry.bond_ok(&s.tbill));
+    let res = s.registry.try_risk_params(&s.tbill);
+    assert_eq!(res, Err(Ok(RegistryError::NotRegistered.into())));
+}
+
+#[test]
+#[should_panic]
+fn set_market_needs_owner() {
+    let s = setup();
+    s.env.set_auths(&[]); // turn off mock auths: nobody signs
+    s.registry.set_market(&s.tbill, &Address::generate(&s.env));
 }

@@ -50,9 +50,12 @@ networks:
 # override them. A contract only exists on the networks it lists, so building
 # another network skips it and leaves it out of the generated clients.
 contracts:
-  # Moku contracts. For now they are stubs that only set an owner (OpenZeppelin Ownable).
-  # tTBILL (classic asset with auth_required + clawback) and tUSDC are set up
-  # separately, not here.
+  # Moku contracts. issuer-registry and credit-market take other contracts'
+  # addresses in their constructors (bond token, collateral, oracle, registry),
+  # which Scaffold can't wire on the local network yet. So the full setup is
+  # deployed to testnet by `npm run testnet:deploy` (scripts/testnet/deploy.sh)
+  # and listed here as existing contracts; build the app with
+  # STELLAR_NETWORK=testnet to use it. IDs: deployments/testnet.json.
   guard-oracle:
     networks:
       local:
@@ -60,20 +63,19 @@ contracts:
         source: guard-oracle
         args:
           owner: ${account.me}
+      testnet:
+        type: contract
+        source: CCVSYSGN2CS4AHJ3ZEG67G2WFJSI5PDDEOZUBCWODY63FLCH77FSNZHB
   issuer-registry:
     networks:
-      local:
-        type: workspace
-        source: issuer-registry
-        args:
-          owner: ${account.me}
+      testnet:
+        type: contract
+        source: CBB2FAZ4L2C2UPPSPJ6BG5VKLHBEO5BCUXFGWL743JGRK6GCFGG5II6K
   credit-market:
     networks:
-      local:
-        type: workspace
-        source: credit-market
-        args:
-          owner: ${account.me}
+      testnet:
+        type: contract
+        source: CDLWLGZUKFNDCUB5UX5MZP6M6S7TTRJCLYFA2TBOQRTSYLLRHSCJUOPV
   redemption-queue:
     networks:
       local:
@@ -81,3 +83,18 @@ contracts:
         source: redemption-queue
         args:
           owner: ${account.me}
+      testnet:
+        type: contract
+        source: CBE4FII3U64BJFBUXXXM7KZ6ZN4GPRT76BVDQFYAR462TW46W4WGHLEX
+  # tTBILL: classic asset with AUTH_REQUIRED | AUTH_REVOCABLE | CLAWBACK
+  ttbill:
+    networks:
+      testnet:
+        type: asset
+        source: TBILL:GA4YNGQ6EZJ64KXXZAPK4LNIBZ7WEKFJWMHSTCPJIBNGYMYAMJTUTBZC
+  # tUSDC: mock, self-minted
+  tusdc:
+    networks:
+      testnet:
+        type: asset
+        source: USDC:GCJIQW4HT27BFPL263UIUIA7R5M2VHSEMDUSKCFPUNQXWI24M64STBOG

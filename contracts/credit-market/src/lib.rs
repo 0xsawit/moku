@@ -1,25 +1,555 @@
 #![no_std]
-//! Moku credit market: borrow tUSDC against tTBILL collateral, issuer-aware
+//! Moku credit market: an isolated lending vault.
 //!
-//! STUB: only ownership is set up for now, using OpenZeppelin's `Ownable`
-//! (two-step ownership transfer, like OZ Ownable2Step in Solidity). The real
-//! logic comes in later steps of the build plan.
-use soroban_sdk::{Address, Env, contract, contractimpl};
+//! Suppliers lend tUSDC and receive mkUSDC shares; borrowers lock tTBILL (a
+//! permissioned RWA token with freeze / clawback) and borrow tUSDC against it.
+//! Risk params come live from issuer-registry, prices from guard-oracle.
+//!
+//! This PR covers the milestone path: supply / withdraw, collateral,
+//! borrow / repay, interest, the per-position freeze. Auctions, the
+//! redemption fallback and `reconcile` follow in the liquidation PR.
+
+mod errors;
+mod events;
+mod guards;
+mod health;
+mod interest;
+mod storage;
+pub mod types;
+
+pub use errors::MarketError;
+
+use moku_types::{
+    HF_SCALE, INDEX_SCALE, RegistryClient,
+    math::{mul_div_ceil, mul_div_floor},
+};
+use soroban_sdk::{
+    Address, Env, MuxedAddress, String, contract, contractimpl, panic_with_error,
+    token::TokenClient,
+};
 use stellar_access::ownable::{self as ownable, Ownable};
+use stellar_macros::only_owner;
+use stellar_tokens::fungible::{
+    Base, Compose, FungibleToken,
+    burnable::emit_burn,
+    total_supply::{self, FungibleTotalSupply, TotalSupply},
+};
+
+use crate::events::{
+    Accrued, Borrow, CollateralIn, CollateralOut, PositionFrozen, Repay, Supply, WithdrawSupply,
+};
+use crate::types::{Account, Config, MarketState, Position, PositionStatus, RateModel};
+
+/// Shares minted to the market itself on the first supply, so the share
+/// price can't be inflated by donating to an empty vault (ERC-4626 trick).
+const DEAD_SHARES: i128 = 1_000;
 
 #[contract]
 pub struct CreditMarket;
 
 #[contractimpl]
 impl CreditMarket {
-    /// Runs once at deploy time (like a Solidity constructor).
-    pub fn __constructor(e: &Env, owner: Address) {
+    /// `collateral` = tTBILL SAC, `debt` = tUSDC SAC.
+    pub fn __constructor(
+        e: &Env,
+        owner: Address,
+        collateral: Address,
+        debt: Address,
+        oracle: Address,
+        registry: Address,
+        rate: RateModel,
+    ) {
         ownable::set_owner(e, &owner);
+        // The market is also the mkUSDC share token (like ERC-4626).
+        Base::set_metadata(
+            e,
+            moku_types::TOKEN_DECIMALS,
+            String::from_str(e, "Moku tUSDC Supply"),
+            String::from_str(e, "mkUSDC"),
+        );
+        if let Err(err) = interest::validate(&rate) {
+            panic_with_error!(e, err);
+        }
+        storage::set_config(
+            e,
+            &Config {
+                collateral,
+                debt,
+                oracle,
+                registry,
+            },
+        );
+        storage::set_rate(e, &rate);
+        storage::set_state(
+            e,
+            &MarketState {
+                total_debt_shares: 0,
+                borrow_index: INDEX_SCALE,
+                cash: 0,
+                reserves: 0,
+                booked_collateral: 0,
+                last_accrual: e.ledger().timestamp(),
+            },
+        );
+    }
+
+    // ------------------------------------------------------------ admin
+
+    #[only_owner]
+    pub fn set_rate_model(e: &Env, rate: RateModel) {
+        if let Err(err) = interest::validate(&rate) {
+            panic_with_error!(e, err);
+        }
+        Self::accrue_now(e); // old rate up to now, new rate from now on
+        storage::set_rate(e, &rate);
+    }
+
+    /// Blocks new supply and new borrows. Repay, withdrawals and collateral
+    /// moves keep working.
+    #[only_owner]
+    pub fn set_paused(e: &Env, paused: bool) {
+        storage::bump_instance(e);
+        storage::set_paused(e, paused);
+    }
+
+    /// Sends protocol reserves (a share of interest) to `to`.
+    #[only_owner]
+    pub fn claim_reserves(e: &Env, to: Address, amount: i128) {
+        let mut s = Self::accrue_now(e);
+        if amount <= 0 || amount > s.reserves || amount > s.cash {
+            panic_with_error!(e, MarketError::InvalidAmount);
+        }
+        s.reserves -= amount;
+        s.cash -= amount;
+        storage::set_state(e, &s);
+        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+    }
+
+    // ------------------------------------------------------------ supplier
+
+    /// Lends `amount` tUSDC; mints mkUSDC shares to `from` and returns them.
+    pub fn supply(e: &Env, from: Address, amount: i128) -> Result<i128, MarketError> {
+        from.require_auth();
+        if storage::paused(e) {
+            return Err(MarketError::Paused);
+        }
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+
+        let supply = total_supply::total_supply(e);
+        let shares = if supply == 0 {
+            if amount <= DEAD_SHARES {
+                return Err(MarketError::InvalidAmount);
+            }
+            total_supply::mint(e, &e.current_contract_address(), DEAD_SHARES);
+            amount - DEAD_SHARES
+        } else {
+            let assets = interest::total_assets(&s);
+            if assets <= 0 {
+                return Err(MarketError::InvalidAmount);
+            }
+            mul_div_floor(amount, supply, assets) // round down: against the supplier
+        };
+        if shares <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+
+        Self::debt_token(e).transfer(&from, e.current_contract_address(), &amount);
+        s.cash += amount;
+        storage::set_state(e, &s);
+        total_supply::mint(e, &from, shares);
+
+        Supply {
+            from,
+            amount,
+            shares,
+        }
+        .publish(e);
+        Ok(shares)
+    }
+
+    /// Burns `shares` mkUSDC of `to` and pays out their tUSDC value.
+    /// Limited by idle cash (lent-out tUSDC comes back as borrowers repay).
+    pub fn withdraw_supply(e: &Env, to: Address, shares: i128) -> Result<i128, MarketError> {
+        to.require_auth();
+        if shares <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+
+        let amount = mul_div_floor(
+            shares,
+            interest::total_assets(&s),
+            total_supply::total_supply(e),
+        );
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        if amount > interest::available_cash(&s) {
+            return Err(MarketError::InsufficientLiquidity);
+        }
+
+        // burn (low-level: `to` already authorized above)
+        Base::update(e, Some(&to), None, shares);
+        total_supply::decrease_total_supply(e, shares);
+        emit_burn(e, &to, shares);
+
+        s.cash -= amount;
+        storage::set_state(e, &s);
+        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+
+        WithdrawSupply { to, amount, shares }.publish(e);
+        Ok(amount)
+    }
+
+    /// tUSDC per 1 mkUSDC, 1e12 scale. Grows as interest accrues.
+    pub fn share_price(e: &Env) -> i128 {
+        let supply = total_supply::total_supply(e);
+        if supply == 0 {
+            return INDEX_SCALE;
+        }
+        mul_div_floor(
+            interest::total_assets(&Self::current_state(e)),
+            INDEX_SCALE,
+            supply,
+        )
+    }
+
+    // ------------------------------------------------------------ borrower: collateral
+
+    /// Locks `amount` tTBILL as collateral for `from`.
+    pub fn deposit_collateral(e: &Env, from: Address, amount: i128) -> Result<(), MarketError> {
+        from.require_auth();
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &from);
+        if pos.status == PositionStatus::Closed {
+            // reopen a fully settled position; an issuer freeze stays
+            pos = Position {
+                frozen: pos.frozen,
+                ..Position::empty()
+            };
+        }
+
+        // clear Moku errors instead of the SAC's generic #11
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &from, &pos)?;
+        guards::active(&pos)?;
+        guards::bond_ok(e, &cfg)?;
+
+        TokenClient::new(e, &cfg.collateral).transfer(&from, e.current_contract_address(), &amount);
+        pos.collateral += amount;
+        s.booked_collateral += amount;
+        storage::set_position(e, &from, &pos);
+        storage::set_state(e, &s);
+
+        CollateralIn {
+            borrower: from,
+            amount,
+        }
+        .publish(e);
+        Ok(())
+    }
+
+    /// Takes collateral back. With open debt the health factor must stay >= 1.
+    pub fn withdraw_collateral(e: &Env, to: Address, amount: i128) -> Result<(), MarketError> {
+        to.require_auth();
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &to);
+
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &to, &pos)?;
+        guards::active(&pos)?;
+        if amount > pos.collateral {
+            return Err(MarketError::InvalidAmount);
+        }
+
+        let remaining = pos.collateral - amount;
+        let debt = health::debt(&pos, &s);
+        if debt > 0 {
+            let params = guards::risk_params(e, &cfg);
+            let price = guards::price(e, &cfg)?;
+            let value = health::collateral_value(remaining, price);
+            if health::health_factor(value, params.liq_threshold_bps, debt) < HF_SCALE {
+                return Err(MarketError::HealthFactorTooLow);
+            }
+        }
+
+        pos.collateral = remaining;
+        s.booked_collateral -= amount;
+        storage::set_position(e, &to, &pos);
+        storage::set_state(e, &s);
+        TokenClient::new(e, &cfg.collateral).transfer(&e.current_contract_address(), &to, &amount);
+
+        CollateralOut {
+            borrower: to,
+            amount,
+        }
+        .publish(e);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ borrower: debt
+
+    /// Borrows `amount` tUSDC against the borrower's collateral, up to the
+    /// issuer's max LTV at the guard-oracle price.
+    pub fn borrow(e: &Env, borrower: Address, amount: i128) -> Result<(), MarketError> {
+        borrower.require_auth();
+        if storage::paused(e) {
+            return Err(MarketError::Paused);
+        }
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &borrower);
+
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &borrower, &pos)?;
+        guards::active(&pos)?;
+        guards::bond_ok(e, &cfg)?;
+        let params = guards::risk_params(e, &cfg);
+        let price = guards::price(e, &cfg)?;
+
+        let value = health::collateral_value(pos.collateral, price);
+        let debt_after = health::debt(&pos, &s) + amount;
+        if debt_after > health::borrow_limit(value, params.max_ltv_bps) {
+            return Err(MarketError::ExceedsBorrowLimit);
+        }
+        if interest::total_debt(&s) + amount > params.borrow_cap {
+            return Err(MarketError::BorrowCapReached);
+        }
+        if amount > interest::available_cash(&s) {
+            return Err(MarketError::InsufficientLiquidity);
+        }
+
+        // more shares for the same amount when rounding: against the borrower
+        let shares = mul_div_ceil(amount, INDEX_SCALE, s.borrow_index);
+        pos.debt_shares += shares;
+        s.total_debt_shares += shares;
+        s.cash -= amount;
+        storage::set_position(e, &borrower, &pos);
+        storage::set_state(e, &s);
+        Self::debt_token(e).transfer(&e.current_contract_address(), &borrower, &amount);
+
+        let debt_after = health::debt(&pos, &s);
+        let hf_after = health::health_factor(value, params.liq_threshold_bps, debt_after);
+        Borrow {
+            borrower,
+            amount,
+            debt_after,
+            hf_after,
+        }
+        .publish(e);
+        Ok(())
+    }
+
+    /// `from` pays up to `amount` tUSDC of `on_behalf`'s debt; returns what
+    /// was repaid (capped at the debt). Never blocked: not by pause, freeze
+    /// or a missing oracle price.
+    pub fn repay(
+        e: &Env,
+        from: Address,
+        on_behalf: Address,
+        amount: i128,
+    ) -> Result<i128, MarketError> {
+        from.require_auth();
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let mut pos = storage::position(e, &on_behalf);
+        let debt = health::debt(&pos, &s);
+        if debt == 0 {
+            return Err(MarketError::NoDebt);
+        }
+
+        let repaid = amount.min(debt);
+        let shares = if repaid == debt {
+            pos.debt_shares
+        } else {
+            // fewer shares burned when rounding: against the borrower
+            mul_div_floor(repaid, INDEX_SCALE, s.borrow_index)
+        };
+
+        Self::debt_token(e).transfer(&from, e.current_contract_address(), &repaid);
+        pos.debt_shares -= shares;
+        s.total_debt_shares -= shares;
+        s.cash += repaid;
+        storage::set_position(e, &on_behalf, &pos);
+        storage::set_state(e, &s);
+
+        let debt_after = health::debt(&pos, &s);
+        Repay {
+            borrower: on_behalf,
+            payer: from,
+            amount: repaid,
+            debt_after,
+        }
+        .publish(e);
+        Ok(repaid)
+    }
+
+    // ------------------------------------------------------------ circuit breaker
+
+    /// Issuer freezes or unfreezes one borrower's position (e.g. a sanctions
+    /// hit). A frozen position can't borrow, withdraw or be auctioned, but can
+    /// always repay.
+    pub fn set_position_frozen(e: &Env, borrower: Address, frozen: bool) {
+        storage::bump_instance(e);
+        let cfg = storage::config(e);
+        RegistryClient::new(e, &cfg.registry)
+            .issuer_info(&cfg.collateral)
+            .issuer
+            .require_auth();
+        let mut pos = storage::position(e, &borrower);
+        pos.frozen = frozen;
+        storage::set_position(e, &borrower, &pos);
+        PositionFrozen { borrower, frozen }.publish(e);
+    }
+
+    // ------------------------------------------------------------ keeper / views
+
+    /// Accrues interest up to now. Every state-changing call does this first.
+    pub fn accrue(e: &Env) {
+        Self::accrue_now(e);
+    }
+
+    /// A borrower's position with interest up to now, valued at the oracle
+    /// price. Fails with `OracleUnavailable` when there is no safe price.
+    pub fn account(e: &Env, who: Address) -> Account {
+        let s = Self::current_state(e);
+        let cfg = storage::config(e);
+        let pos = storage::position(e, &who);
+        let debt = health::debt(&pos, &s);
+
+        let (value, limit, hf, liq_px) = if pos.collateral == 0 && debt == 0 {
+            (0, 0, i128::MAX, 0)
+        } else {
+            let params = guards::risk_params(e, &cfg);
+            let price = guards::price(e, &cfg).unwrap_or_else(|err| panic_with_error!(e, err));
+            let value = health::collateral_value(pos.collateral, price);
+            (
+                value,
+                health::borrow_limit(value, params.max_ltv_bps),
+                health::health_factor(value, params.liq_threshold_bps, debt),
+                health::liquidation_price(pos.collateral, debt, params.liq_threshold_bps),
+            )
+        };
+
+        Account {
+            collateral: pos.collateral,
+            debt,
+            collateral_value: value,
+            borrow_limit: limit,
+            health_factor: hf,
+            liquidation_price: liq_px,
+            status: pos.status,
+            frozen: pos.frozen,
+        }
+    }
+
+    /// Debt with interest up to now; needs no price (unlike `account`).
+    pub fn debt_of(e: &Env, who: Address) -> i128 {
+        health::debt(&storage::position(e, &who), &Self::current_state(e))
+    }
+
+    pub fn position(e: &Env, who: Address) -> Position {
+        storage::position(e, &who)
+    }
+
+    pub fn config(e: &Env) -> Config {
+        storage::config(e)
+    }
+
+    pub fn rate_model(e: &Env) -> RateModel {
+        storage::rate(e)
+    }
+
+    pub fn paused(e: &Env) -> bool {
+        storage::paused(e)
+    }
+
+    /// Market state with interest accrued up to now (not stored).
+    pub fn state(e: &Env) -> MarketState {
+        Self::current_state(e)
+    }
+
+    pub fn total_debt(e: &Env) -> i128 {
+        interest::total_debt(&Self::current_state(e))
+    }
+
+    pub fn utilization_bps(e: &Env) -> u32 {
+        interest::utilization_bps(&Self::current_state(e))
+    }
+
+    /// (borrow APR bps, supply APR bps) at the current utilization.
+    pub fn rates(e: &Env) -> (u32, u32) {
+        let r = storage::rate(e);
+        let u = interest::utilization_bps(&Self::current_state(e));
+        (
+            interest::borrow_apr_bps(&r, u),
+            interest::supply_apr_bps(&r, u),
+        )
     }
 }
 
+// ---------------------------------------------------------------- internal helpers
+
+impl CreditMarket {
+    fn debt_token(e: &Env) -> TokenClient<'_> {
+        TokenClient::new(e, &storage::config(e).debt)
+    }
+
+    fn current_state(e: &Env) -> MarketState {
+        interest::accrued(
+            &storage::state(e),
+            &storage::rate(e),
+            e.ledger().timestamp(),
+        )
+    }
+
+    /// Accrue, store and return the fresh state.
+    fn accrue_now(e: &Env) -> MarketState {
+        storage::bump_instance(e);
+        let before = storage::state(e);
+        let s = Self::current_state(e);
+        if s != before {
+            storage::set_state(e, &s);
+            if s.borrow_index != before.borrow_index {
+                Accrued {
+                    borrow_index: s.borrow_index,
+                    reserves: s.reserves,
+                }
+                .publish(e);
+            }
+        }
+        s
+    }
+}
+
+/// mkUSDC: standard SEP-41 surface (balance, transfer, approve, decimals,
+/// name, symbol ...). Shares are freely transferable; they are only minted
+/// and burned by `supply` / `withdraw_supply`.
+#[contractimpl(contracttrait)]
+impl FungibleToken for CreditMarket {
+    type ContractType = Compose<(TotalSupply,)>;
+}
+
+#[contractimpl(contracttrait)]
+impl FungibleTotalSupply for CreditMarket {}
+
 /// Exposes get_owner, transfer_ownership, accept_ownership, renounce_ownership.
-/// Owner-only functions can later use `#[stellar_macros::only_owner]`.
 #[contractimpl(contracttrait)]
 impl Ownable for CreditMarket {}
 
