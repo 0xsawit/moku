@@ -405,6 +405,11 @@ impl CreditMarket {
         }
     }
 
+    /// Debt with interest up to now; needs no price (unlike `account`).
+    pub fn debt_of(e: &Env, who: Address) -> i128 {
+        health::debt(&storage::position(e, &who), &Self::current_state(e))
+    }
+
     pub fn position(e: &Env, who: Address) -> Position {
         storage::position(e, &who)
     }
