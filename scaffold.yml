@@ -50,12 +50,12 @@ networks:
 # override them. A contract only exists on the networks it lists, so building
 # another network skips it and leaves it out of the generated clients.
 contracts:
-  # Moku contracts. issuer-registry and credit-market take other contracts'
-  # addresses in their constructors (bond token, collateral, oracle, registry),
-  # which Scaffold can't wire on the local network yet. So the full setup is
-  # deployed to testnet by `npm run testnet:deploy` (scripts/testnet/deploy.sh)
-  # and listed here as existing contracts; build the app with
-  # STELLAR_NETWORK=testnet to use it. IDs: deployments/testnet.json.
+  # Moku contracts. issuer-registry, credit-market and redemption-queue take
+  # other contracts' addresses in their constructors (bond token, collateral,
+  # oracle, registry), which Scaffold can't wire on the local network yet. So
+  # the full setup is deployed to testnet by `npm run testnet:deploy`
+  # (scripts/testnet/deploy.sh) and listed here as existing contracts; build
+  # the app with STELLAR_NETWORK=testnet to use it. IDs: deployments/testnet.json.
   guard-oracle:
     networks:
       local:
@@ -65,36 +65,31 @@ contracts:
           owner: ${account.me}
       testnet:
         type: contract
-        source: CCVSYSGN2CS4AHJ3ZEG67G2WFJSI5PDDEOZUBCWODY63FLCH77FSNZHB
+        source: CA6OGDJQGS4D4BCCRNWRYTWJNBFNPUVDEIPXEOYVAU4MNJJI2A5PDOFR
   issuer-registry:
     networks:
       testnet:
         type: contract
-        source: CBB2FAZ4L2C2UPPSPJ6BG5VKLHBEO5BCUXFGWL743JGRK6GCFGG5II6K
+        source: CBQ6FVM3L3WBBIEVWRWA6AFFICFBTHZIMCOUONBBBNGVGVYEMWTA5J5T
   credit-market:
     networks:
       testnet:
         type: contract
-        source: CDLWLGZUKFNDCUB5UX5MZP6M6S7TTRJCLYFA2TBOQRTSYLLRHSCJUOPV
+        source: CCZ54K32AQZTTDFU7IFPDMTDCNLDXRFUZID5KJ7TMOV7HJBVTE2FZIA5
   redemption-queue:
     networks:
-      local:
-        type: workspace
-        source: redemption-queue
-        args:
-          owner: ${account.me}
       testnet:
         type: contract
-        source: CBE4FII3U64BJFBUXXXM7KZ6ZN4GPRT76BVDQFYAR462TW46W4WGHLEX
+        source: CBJRNTUV5377ESDWEXWBTFWOL4MFOOXOZFBBHLXS6K5GCSXMJ6JWZHDO
   # tTBILL: classic asset with AUTH_REQUIRED | AUTH_REVOCABLE | CLAWBACK
   ttbill:
     networks:
       testnet:
         type: asset
-        source: TBILL:GA4YNGQ6EZJ64KXXZAPK4LNIBZ7WEKFJWMHSTCPJIBNGYMYAMJTUTBZC
+        source: TBILL:GBEDFFM4VNCLCIZRIMVI6VDCWRYFX35WF22WCC7DF2236GYSFMBNYXCS
   # tUSDC: mock, self-minted
   tusdc:
     networks:
       testnet:
         type: asset
-        source: USDC:GCJIQW4HT27BFPL263UIUIA7R5M2VHSEMDUSKCFPUNQXWI24M64STBOG
+        source: USDC:GDTBPNG7M5SIQT45JZ55HWQMB3WGCDORW3XWIKA7ZJV7XEYEGKRLK3YG
