@@ -80,6 +80,27 @@ pub struct MarketHours {
     pub force_closed: bool,
 }
 
+/// When the asset trades. (An enum rather than `Option<MarketHours>`:
+/// soroban-sdk 28 can't convert `Option<custom type>` struct fields in tests.)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Hours {
+    /// Always open (USDC).
+    AlwaysOpen,
+    Window(MarketHours),
+}
+
+/// What the price is expressed in.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Quote {
+    /// Plain USD, like every source.
+    Usd,
+    /// Divide by this asset's USD price, e.g. tTBILL in USDC:
+    /// `price_usd * 1e14 / usdc_usd`.
+    Asset(Asset),
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssetCfg {
@@ -90,11 +111,10 @@ pub struct AssetCfg {
     pub max_deviation_bps: u32,
     /// Haircut on the NAV while the market is closed, e.g. 200 = 2%.
     pub closed_haircut_bps: u32,
-    /// `None` = always open (USDC).
-    pub hours: Option<MarketHours>,
-    /// `Some(USDC)`: return the price in USDC instead of USD
-    /// (`price_usd * 1e14 / usdc_usd`). Used for tTBILL.
-    pub quote: Option<Asset>,
+    pub hours: Hours,
+    /// tTBILL uses `Quote::Asset(Other("USDC"))` so credit-market gets the
+    /// collateral price in its debt asset directly.
+    pub quote: Quote,
 }
 
 #[contracttype]
@@ -104,7 +124,8 @@ pub enum SourceStatus {
     Stale,
     Deviant,
     Missing,
-    Error,
+    /// The feed call failed or returned something unusable.
+    Failed,
     /// Fresh but not needed: market closed, only the NAV counts.
     Ignored,
 }
