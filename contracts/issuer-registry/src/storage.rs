@@ -25,7 +25,9 @@ pub enum DataKey {
 }
 
 pub fn bump_instance(e: &Env) {
-    e.storage().instance().extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+    e.storage()
+        .instance()
+        .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 }
 
 fn get_persistent<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(
@@ -34,14 +36,22 @@ fn get_persistent<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(
 ) -> Option<V> {
     let value = e.storage().persistent().get::<DataKey, V>(key);
     if value.is_some() {
-        e.storage().persistent().extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+        e.storage()
+            .persistent()
+            .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
     }
     value
 }
 
-fn set_persistent<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(e: &Env, key: &DataKey, value: &V) {
+fn set_persistent<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(
+    e: &Env,
+    key: &DataKey,
+    value: &V,
+) {
     e.storage().persistent().set(key, value);
-    e.storage().persistent().extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+    e.storage()
+        .persistent()
+        .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
 }
 
 // ---- bond token ----
@@ -57,7 +67,9 @@ pub fn set_bond_token(e: &Env, token: &Address) {
 // ---- issuer ----
 
 pub fn has_issuer(e: &Env, asset: &Address) -> bool {
-    e.storage().persistent().has(&DataKey::Issuer(asset.clone()))
+    e.storage()
+        .persistent()
+        .has(&DataKey::Issuer(asset.clone()))
 }
 
 /// Issuer info or `NotRegistered`.

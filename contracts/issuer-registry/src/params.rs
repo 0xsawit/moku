@@ -15,7 +15,11 @@ pub fn validate_ranges(p: &RiskParams) -> Result<(), RegistryError> {
         && p.settle_deadline_secs >= 60
         && p.borrow_cap >= 0
         && p.min_bond >= 0;
-    if ok { Ok(()) } else { Err(RegistryError::InvalidParams) }
+    if ok {
+        Ok(())
+    } else {
+        Err(RegistryError::InvalidParams)
+    }
 }
 
 /// Extra rule when the **issuer** changes params on a live market

@@ -61,7 +61,11 @@ impl IssuerRegistry {
     /// Admin override for risk params: may also raise LTV / threshold or
     /// lower `min_bond` (still within the hard ranges).
     #[only_owner]
-    pub fn admin_set_risk_params(e: &Env, asset: Address, params: RiskParams) -> Result<(), RegistryError> {
+    pub fn admin_set_risk_params(
+        e: &Env,
+        asset: Address,
+        params: RiskParams,
+    ) -> Result<(), RegistryError> {
         storage::bump_instance(e);
         storage::issuer(e, &asset); // must be registered
         params::validate_ranges(&params)?;
@@ -119,14 +123,24 @@ impl IssuerRegistry {
         storage::set_bond(e, &asset, bond);
         storage::set_params(e, &asset, &params);
 
-        IssuerRegistered { asset: asset.clone(), issuer, name, bond }.publish(e);
+        IssuerRegistered {
+            asset: asset.clone(),
+            issuer,
+            name,
+            bond,
+        }
+        .publish(e);
         ParamsSet { asset, params }.publish(e);
         Ok(())
     }
 
     /// Issuer updates its risk params. It may only make the market safer
     /// (lower LTV / threshold, higher `min_bond`); see `params.rs`.
-    pub fn set_risk_params(e: &Env, asset: Address, params: RiskParams) -> Result<(), RegistryError> {
+    pub fn set_risk_params(
+        e: &Env,
+        asset: Address,
+        params: RiskParams,
+    ) -> Result<(), RegistryError> {
         storage::bump_instance(e);
         let info = storage::issuer(e, &asset);
         info.issuer.require_auth();
@@ -154,7 +168,12 @@ impl IssuerRegistry {
         );
         let new_balance = storage::bond(e, &asset) + amount;
         storage::set_bond(e, &asset, new_balance);
-        BondPosted { asset, amount, new_balance }.publish(e);
+        BondPosted {
+            asset,
+            amount,
+            new_balance,
+        }
+        .publish(e);
         Ok(())
     }
 
@@ -177,7 +196,12 @@ impl IssuerRegistry {
             &info.issuer,
             &amount,
         );
-        BondWithdrawn { asset, amount, new_balance }.publish(e);
+        BondWithdrawn {
+            asset,
+            amount,
+            new_balance,
+        }
+        .publish(e);
         Ok(())
     }
 
@@ -186,7 +210,12 @@ impl IssuerRegistry {
         storage::bump_instance(e);
         storage::issuer(e, &asset).issuer.require_auth();
         storage::set_liquidator(e, &asset, &who, allowed);
-        LiquidatorSet { asset, who, allowed }.publish(e);
+        LiquidatorSet {
+            asset,
+            who,
+            allowed,
+        }
+        .publish(e);
     }
 
     /// Issuer points to a new redemption queue.
@@ -236,7 +265,13 @@ impl IssuerRegistry {
             &to,
             &paid,
         );
-        BondDrawn { asset, to, amount: paid, new_balance }.publish(e);
+        BondDrawn {
+            asset,
+            to,
+            amount: paid,
+            new_balance,
+        }
+        .publish(e);
         Ok(paid)
     }
 
