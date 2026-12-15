@@ -826,3 +826,124 @@ fn only_the_claims_queue_can_settle_it() {
             .is_err()
     );
 }
+
+// ---------------------------------------------------------------- clawback reconcile
+
+#[test]
+fn clawback_reconcile_repays_the_debt_from_the_bond() {
+    // PRD demo C
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+    let share_price = t.market.share_price();
+
+    t.market.set_position_frozen(&t.borrower, &true);
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &UNIT),
+        err(MarketError::AccountFrozen)
+    );
+    assert_eq!(
+        t.market.try_reconcile(&t.borrower),
+        err(MarketError::NoShortfall)
+    );
+
+    // the issuer claws the borrower's tTBILL back out of the market
+    t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
+    let debt = t.market.debt_of(&t.borrower);
+    assert_eq!(t.market.reconcile(&t.borrower), 1_000 * UNIT);
+
+    let pos = t.market.position(&t.borrower);
+    assert_eq!(pos.status, PositionStatus::Closed);
+    assert_eq!(pos.collateral, 0);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.state().booked_collateral, 0);
+    assert_eq!(
+        t.registry.bond_balance(&t.tbill.address),
+        5_000 * UNIT - debt
+    );
+    assert!(t.market.share_price() >= share_price); // suppliers lose nothing
+
+    // bond below its minimum: no new collateral until the issuer tops up
+    let other = Address::generate(&t.env);
+    t.tbill.set_authorized(&other, &true);
+    t.tbill.mint(&other, &UNIT);
+    assert_eq!(
+        t.market.try_deposit_collateral(&other, &UNIT),
+        err(MarketError::BondInsufficient)
+    );
+    t.registry.post_bond(&t.tbill.address, &debt);
+    t.market.deposit_collateral(&other, &UNIT);
+    assert_eq!(
+        t.market.try_reconcile(&t.borrower),
+        err(MarketError::WrongStatus)
+    );
+}
+
+#[test]
+fn reconcile_needs_a_frozen_borrower() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+    t.tbill.clawback(&t.market.address, &(100 * UNIT));
+    assert_eq!(
+        t.market.try_reconcile(&t.borrower),
+        err(MarketError::BorrowerNotFrozen)
+    );
+    // a SAC freeze of the borrower's own account counts too
+    t.tbill.set_authorized(&t.borrower, &false);
+    assert_eq!(t.market.reconcile(&t.borrower), 100 * UNIT);
+}
+
+#[test]
+fn partial_clawback_leaves_the_rest_to_the_borrower() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+    t.market.set_position_frozen(&t.borrower, &true);
+    t.tbill.clawback(&t.market.address, &(400 * UNIT));
+    assert_eq!(t.market.reconcile(&t.borrower), 400 * UNIT);
+
+    let pos = t.market.position(&t.borrower);
+    assert_eq!(pos.collateral, 600 * UNIT);
+    assert_eq!(pos.status, PositionStatus::Active);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(
+        t.market.try_withdraw_collateral(&t.borrower, &(600 * UNIT)),
+        err(MarketError::AccountFrozen)
+    );
+    t.market.set_position_frozen(&t.borrower, &false);
+    t.market.withdraw_collateral(&t.borrower, &(600 * UNIT));
+}
+
+#[test]
+fn reconcile_ends_a_running_auction() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    t.market.set_position_frozen(&t.borrower, &true);
+    t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
+    t.market.reconcile(&t.borrower);
+    assert_eq!(t.market.auction(&t.borrower), None);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Closed
+    );
+}
+
+#[test]
+fn bond_too_small_leaves_bad_debt_for_suppliers() {
+    let t = setup();
+    let rich = Address::generate(&t.env);
+    t.tbill.set_authorized(&rich, &true);
+    t.tbill.mint(&rich, &(20_000 * UNIT));
+    t.market.deposit_collateral(&rich, &(20_000 * UNIT));
+    t.market.borrow(&rich, &(9_000 * UNIT));
+
+    t.market.set_position_frozen(&rich, &true);
+    t.tbill.clawback(&t.market.address, &(20_000 * UNIT));
+    t.market.reconcile(&rich);
+    // the bond paid 5_000 of 9_000; suppliers absorb 4_000
+    assert_eq!(t.registry.bond_balance(&t.tbill.address), 0);
+    assert_eq!(t.market.debt_of(&rich), 0);
+    assert!(t.market.share_price() < INDEX_SCALE * 61 / 100);
+}
