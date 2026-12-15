@@ -1,12 +1,12 @@
 # Moku contract interface spec
 
-Status: **draft v0.1 (2026-12-15)**, interface only, no implementation. Items marked
-**[OPEN]** need a decision from Harun before code is written; items marked
-**[VERIFY]** depend on the testnet research (Reflector / RedStone / Chainlink feed
-IDs and interfaces, tTBILL issuance).
+Status: **draft v0.2 (2026-12-15)**, interface only, no implementation. Items marked
+**[OPEN]** need a decision from Harun before code is written.
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
-contract stubs in `contracts/*`.
+contract stubs in `contracts/*`, and the verified testnet research in
+`docs/testnet-setup.md` (PR #3): feed contract IDs, decimals, timestamp units and
+SAC flag behaviour come from there.
 
 Toolchain constraints (from PR #1): `soroban-sdk = 28`, OpenZeppelin `stellar-access`,
 `stellar-macros`, `stellar-tokens` 0.8. Every contract keeps OZ `Ownable`
@@ -18,8 +18,8 @@ Toolchain constraints (from PR #1): `soroban-sdk = 28`, OpenZeppelin `stellar-ac
 
 ```
               publish_nav / publish            ┌──────────────────┐
-  Issuer ──────────────────────────────────────▶   guard-oracle   │◀── Reflector (SEP-40)
-  (G...)        register, bond, liquidators     │  median + guards │◀── RedStone / Chainlink adapters [VERIFY]
+  Issuer ──────────────────────────────────────▶   guard-oracle   │◀── Reflector (SEP-40)  ┐ USDC/USD
+  (G...)        register, bond, liquidators     │  median + guards │◀── RedStone, Chainlink ┘ median
      │  ─────────────────────────────┐          └────────▲─────────┘
      │                               ▼                   │ safe_price()
      │                     ┌──────────────────┐          │
@@ -59,7 +59,8 @@ One isolated market: **tTBILL collateral in, tUSDC debt out, one issuer.**
 | Quantity | Type | Scale |
 |---|---|---|
 | Token amounts (tTBILL, tUSDC) | `i128` | 7 decimals (classic assets) |
-| Prices (USD per 1 whole token) | `i128` | **14 decimals** (same as Reflector; `decimals() = 14`) |
+| Prices (USD per 1 whole token) | `i128` | **14 decimals** (same as Reflector; `decimals() = 14`). Every source is normalized to this before the median: Reflector 14 dp `i128`, RedStone 8 dp `U256` (x 1e6), Chainlink asked for 14 dp (18 for NAV feeds, then / 1e4) |
+| Source timestamps | `u64` | normalized to **seconds**; RedStone `package_timestamp` is in ms (/ 1000) |
 | Ratios (LTV, threshold, haircut, fees) | `u32` | basis points, 10_000 = 100% |
 | Interest index | `i128` | 1e12 ("RAY12"), starts at 1e12 |
 | Timestamps | `u64` | seconds, `env.ledger().timestamp()` |
@@ -111,12 +112,18 @@ Implements the SEP-40 read interface so Blend (stretch) or any SEP-40 consumer c
 
 ```rust
 #[contracttype] pub enum SourceKind {
-    Sep40   { contract: Address, asset: Asset },          // Reflector
-    RedStone{ contract: Address, feed_id: Symbol },       // [VERIFY] push feed read fn
-    Chainlink{ proxy: Address },                          // [VERIFY] latest_round shape
-    Push    { publisher: Address, is_nav: bool },         // issuer NAV + mock publishers
+    // Reflector v7: lastprice(Asset) -> Option<PriceData>, 14 dp, seconds, 300 s resolution.
+    // No twap() in v7; we only use lastprice (TWAP from prices() is a stretch).
+    Sep40    { contract: Address, asset: Asset },               // asset = Other("USDC")
+    // RedStone multi-feed adapter: read_price_data_for_feed(String) ->
+    // { price: U256 (8 dp), package_timestamp: u64 (ms), write_timestamp: u64 (ms) }
+    RedStone { adapter: Address, feed_id: String },             // "USDC"
+    // Chainlink proxy: latest_round(data_id, decimals) -> Result<Round{answer: I256, round_id, timestamp (s)}, ProxyReadError>
+    Chainlink{ proxy: Address, data_id: BytesN<32>, decimals: u32 },
+    Push     { publisher: Address, is_nav: bool },              // issuer NAV + mock publishers
 }
 
+// max age is per source, because testnet heartbeats differ a lot (see table below)
 #[contracttype] pub struct SourceCfg { pub id: u32, pub kind: SourceKind, pub max_age_secs: u64 }
 
 #[contracttype] pub struct AssetCfg {
@@ -124,8 +131,8 @@ Implements the SEP-40 read interface so Blend (stretch) or any SEP-40 consumer c
     pub quorum: u32,               // 2
     pub max_deviation_bps: u32,    // 200
     pub closed_haircut_bps: u32,   // 200
-    pub hours: Option<MarketHours>,// None = always open (XLM, USDC)
-    pub fixed_price: Option<i128>, // e.g. tUSDC pinned at 1.0 [OPEN]
+    pub hours: Option<MarketHours>,// None = always open (USDC)
+    pub quote: Option<Asset>,      // tTBILL: Some(USDC) -> price returned in USDC, see below
 }
 
 #[contracttype] pub struct MarketHours {
@@ -145,13 +152,26 @@ Implements the SEP-40 read interface so Blend (stretch) or any SEP-40 consumer c
 }
 ```
 
-Which sources per asset (proposal, matches the PRD mock table):
+Which sources per asset. No public oracle prices tTBILL (it is our own asset), so the
+**median of real feeds applies to USDC/USD**, and tTBILL/USD comes from the issuer NAV
+plus two mock publishers that act as independent checks:
 
-| Asset | Sources | Quorum |
-|---|---|---|
-| tTBILL | issuer NAV (Push, nav) + mock publisher A + mock publisher B | 2 of 3 [OPEN] |
-| XLM (proof that real adapters work) | Reflector + RedStone + Chainlink | 2 of 3 |
-| tUSDC | fixed 1.00 USD | n/a |
+| Asset | Sources (testnet IDs in `docs/testnet-setup.md`) | Max age per source | Quorum |
+|---|---|---|---|
+| USDC/USD (debt asset; tUSDC is priced as USDC) | Reflector CEX/DEX `Other("USDC")`, RedStone adapter `"USDC"`, Chainlink USDC/USD `data_id 01a80ff2…` | Reflector 15 min, RedStone 24 h, Chainlink 24 h **[OPEN]** | 2 of 3 |
+| tTBILL/USD | issuer NAV (Push, `is_nav`) + mock publisher A + mock publisher B | NAV 26 h open / 96 h closed **[OPEN]**, mocks same | 2 of 3 |
+
+Why per-source ages: on testnet only Reflector updates every 5 min; RedStone and
+Chainlink stablecoin feeds were 1.5 h to 16 h old when checked. One global 15 min limit
+would make the USDC quorum fail most of the time.
+
+Collateral price used by credit-market: `tTBILL_in_USDC = tTBILL_usd * 1e14 / USDC_usd`.
+`AssetCfg.quote = Some(USDC)` tells `safe_price` to do this division, so the market gets
+one number. If the USDC median fails quorum, the tTBILL price fails too.
+
+Optional pitch extra (not needed for the milestone): Chainlink testnet has a real
+tokenized-fund NAV feed (USPC NAV, `data_id 016e0640…`, 18 dp min). It could be shown on
+the Oracle monitor as "this is the shape of data Moku's NAV path consumes".
 
 ### Storage
 
@@ -198,16 +218,18 @@ fn price(e, asset: Asset, timestamp: u64) -> Option<PriceData>;  // None (no his
 
 ### `safe_price` algorithm
 
-1. Load `AssetCfg`; `fixed_price` set → return it.
-2. Read every source; mark `Missing` / `Error` (SEP-40 `None`, cross-call failed via `try_*`),
-   or `Stale` (`now - ts > max_age_secs`).
+1. Load `AssetCfg`.
+2. Read every source with the `try_*` client call; mark `Missing` / `Error` (SEP-40 `None`,
+   Chainlink `ProxyReadError`, call trapped), normalize to 14 dp and seconds, then mark
+   `Stale` (`now - ts > source.max_age_secs`).
 3. If market **closed** (`hours` set and outside window, or `force_closed`):
    take the latest NAV reading, require age <= NAV closed max age **[OPEN]**,
    return `nav * (10_000 - closed_haircut_bps) / 10_000`. No quorum needed.
 4. If open: median of fresh readings; drop readings with
    `|p - median| * 10_000 / median > max_deviation_bps` (`Deviant`); recompute median
    of the rest.
-5. `used < quorum` → `Err(QuorumNotMet)`. Otherwise return median, timestamp = oldest used.
+5. `used < quorum` → `Err(QuorumNotMet)`. Otherwise median, timestamp = oldest used.
+6. If `quote` is set, divide by `safe_price(quote)` (USDC median) as above.
 
 Cross-contract calls use `try_` client variants so one broken feed can't revert the oracle.
 
@@ -277,7 +299,9 @@ fn set_active(e, asset: Address, active: bool);             // only_owner (kill 
 // --- issuer ---
 fn register_issuer(e, issuer: Address, asset: Address, name: String,
                    redemption_queue: Address, params: RiskParams, bond: i128);
-//   issuer.require_auth(); checks issuer == SAC admin of `asset` [VERIFY: read SAC admin()]
+//   issuer.require_auth(); checks issuer == StellarAssetClient(asset).admin()
+//   (SAC admin defaults to the classic issuer; if the issuer later hands the admin role
+//   to a contract with set_admin, register with that address instead)
 //   transfers `bond` tUSDC issuer -> registry; bond >= params.min_bond
 fn post_bond(e, asset: Address, amount: i128);              // top up, anyone may pay? [OPEN] proposal: issuer only
 fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond
@@ -349,6 +373,7 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
     pub collateral: i128,        // tTBILL booked for this borrower
     pub debt_shares: i128,       // debt = debt_shares * borrow_index / 1e12
     pub status: PositionStatus,
+    pub frozen: bool,            // issuer freeze flag (per position, not SAC)
 }
 
 #[contracttype] pub struct Auction {
@@ -430,6 +455,8 @@ fn expire_auction(e, borrower: Address) -> u64; // anyone; after end; returns cl
 fn on_redemption_settled(e, claim_id: u64, usdc_amount: i128);   // queue.require_auth()
 
 // --- circuit breaker ---
+fn set_position_frozen(e, borrower: Address, frozen: bool);
+//   registry.issuer_info(collateral).issuer.require_auth(); emits position_frozen
 fn reconcile(e, borrower: Address);           // anyone; see below
 
 // --- keeper / views ---
@@ -444,10 +471,18 @@ fn auction(e, borrower: Address) -> Option<Auction>;
 ### Guards applied by every state-changing function
 
 1. `accrue()` first (updates `borrow_index`, `reserves`).
-2. **Circuit breaker**: `collateral_sac.authorized(market)` must be `true`; for actions by
-   or for a borrower, `collateral_sac.authorized(borrower)` must be `true`
-   (`MarketFrozen` / `AccountFrozen`). Exceptions: `repay` is always allowed (paying
-   debt is never bad); `reconcile` and `on_redemption_settled` skip it.
+2. **Circuit breaker**: a borrower counts as frozen when `position.frozen == true`
+   (issuer flag inside the market, see `set_position_frozen`) **or**
+   `collateral_sac.authorized(borrower) == false` (SAC freeze of the borrower's own
+   account). Frozen borrowers can't borrow, withdraw, or be auctioned (`AccountFrozen`).
+   `collateral_sac.authorized(market) == false` means the issuer froze the whole market
+   at SAC level, which locks **all** tTBILL inside (the market can't send it), so every
+   collateral-moving call reverts `MarketFrozen`. This is an emergency switch only; the
+   normal tool is the per-position flag. Exceptions: `repay` is always allowed (paying
+   debt is never bad); `reconcile` and `on_redemption_settled` skip the checks.
+   Also verified on testnet: transfers into an unauthorized contract fail with SAC
+   error `#11`, so `deposit_collateral` checks `authorized(market)` and
+   `authorized(borrower)` first and returns a clear Moku error instead.
 3. `registry.bond_ok(collateral)` required for `deposit_collateral` and `borrow`
    (PRD: "no new tTBILL collateral until the issuer tops up").
 4. Price via `oracle.safe_price(Stellar(collateral))`; if it errors, `borrow`,
@@ -481,14 +516,16 @@ unfilled part.
 `on_redemption_settled(claim_id, usdc)`: repay debt from `usdc`; surplus → borrower;
 shortfall → `registry.draw_bond(...)` **[OPEN]**, else socialized as bad debt; status `Closed`.
 
-### `reconcile(borrower)` and clawback attribution  **[OPEN, main decision]**
+### `reconcile(borrower)` and clawback attribution  (decided 2026-12-15: option A)
 
 Collateral of all borrowers sits in **one** market balance, so a clawback from the
 market address does not say *whose* tTBILL was taken. Detection is easy
 (`sac.balance(market) < booked_collateral`), attribution is not. Options:
 
-- **A. Freeze-first rule (recommended).** `reconcile(borrower)` is valid only when
-  `authorized(borrower) == false` and a shortfall exists. Shortfall is attributed to
+- **A. Freeze-first rule (chosen by Harun, 2026-12-15).** `reconcile(borrower)` is valid only when the
+  borrower is frozen (`position.frozen` or SAC `authorized(borrower) == false`) and a
+  shortfall exists. (Clawback from the market works even while frozen, verified on
+  testnet, so the issuer flow is: freeze position, clawback from market, anyone reconciles.) Shortfall is attributed to
   that frozen borrower: `taken = min(shortfall, position.collateral)`. No extra issuer
   call; matches demo C (freeze, then clawback, then reconcile).
 - **B. Issuer declares.** Issuer calls `registry.declare_clawback(asset, borrower, amount)`
@@ -513,7 +550,7 @@ when fully covered. If bond can't cover: remaining debt becomes bad debt
 | market → queue | `enqueue` | expire_auction |
 | queue → market | `on_redemption_settled` | issuer settle |
 | registry → tUSDC SAC | `transfer` | bond in/out |
-| oracle → Reflector / RedStone / Chainlink | `lastprice` / [VERIFY] | safe_price |
+| oracle → Reflector / RedStone / Chainlink | `try_lastprice` / `try_read_price_data_for_feed` / `try_latest_round` | safe_price (USDC) |
 
 ### Events
 
@@ -530,6 +567,7 @@ when fully covered. If bond can't cover: remaining debt becomes bad debt
 | `auction_closed` | borrower | repaid_total |
 | `sent_to_redemption` | borrower | collateral, debt, claim_id |
 | `redemption_settled` | borrower | usdc, surplus, shortfall |
+| `position_frozen` | borrower | frozen |
 | `clawback_detected` | borrower | taken, debt_covered_by_bond |
 | `bad_debt` | borrower | amount |
 | `accrued` | | borrow_index, reserves |
@@ -643,11 +681,12 @@ Setup (once, scripted):
 1. Issuer creates tTBILL with `AUTH_REQUIRED | AUTH_REVOCABLE | AUTH_CLAWBACK_ENABLED`, deploys its SAC. Admin mints tUSDC (mock SAC).
 2. Admin deploys oracle, registry, queue, market (constructor args wire them together),
    `registry.set_market(tTBILL, market)`, `queue.set_market(market, true)`.
-3. Admin `oracle.set_asset(tTBILL, {NAV + 2 mock publishers, quorum 2, ...}, issuer)`;
-   `oracle.set_asset(tUSDC, fixed 1.0)`.
+3. Admin `oracle.set_asset(USDC, {Reflector, RedStone, Chainlink, quorum 2})`;
+   `oracle.set_asset(tTBILL, {NAV + 2 mock publishers, quorum 2, quote: USDC}, issuer)`.
 4. Issuer `registry.register_issuer(..., bond = 5_000 tUSDC)`.
-5. Issuer SAC `set_authorized(market, true)`, `set_authorized(borrower, true)`,
-   `set_authorized(queue, true)`; mints tTBILL to borrower.
+5. Issuer SAC `set_authorized(market, true)`, `set_authorized(queue, true)`, and for
+   every allowlisted liquidator; borrower opens a trustline and is authorized; issuer
+   pays tTBILL to the borrower. (Order and CLI commands: `docs/testnet-setup.md` §2.)
 6. Supplier `market.supply(10_000 tUSDC)`.
 7. Issuer and mock publishers `oracle.publish(tTBILL, ...)` (NAV ~= 1.00).
 
@@ -674,9 +713,9 @@ Borrower            credit-market              tTBILL SAC      registry        g
 Done = both tx hashes on stellar.expert, `account(borrower)` shows debt 700, HF 1.14.
 
 Minimum code needed for the milestone: oracle `set_asset` / `publish` / `safe_price`
-(Push sources only), registry `register_issuer` / `risk_params` / `bond_ok`, market
+(Push sources + Reflector for USDC; RedStone and Chainlink adapters can follow), registry `register_issuer` / `risk_params` / `bond_ok`, market
 `supply` / `deposit_collateral` / `borrow` / `repay` / `account`. Auction, queue,
-reconcile and the Reflector adapter can follow Dec 21-23.
+reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 
 ---
 
@@ -684,12 +723,12 @@ reconcile and the Reflector adapter can follow Dec 21-23.
 
 | # | Topic | Proposal |
 |---|---|---|
-| 1 | Clawback attribution in `reconcile` | Option A: freeze-first rule |
+| 1 | Clawback attribution in `reconcile` | **Decided:** option A, freeze-first rule |
 | 2 | Supplier position | Internal shares (no token). Alternative: OZ `stellar-tokens` fungible "mkUSDC" share token, more judging value, ~half a day more |
 | 3 | Interest curve values | PRD says 2% base; app design says 1% / 7.05% at 80% kink / 20% at 100%, reserve 10%. Pick one |
 | 4 | NAV age while market closed | 26 h fails every weekend (Fri close → Mon open is ~65 h). Proposal: 96 h when closed, 26 h when open |
-| 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but real feeds don't price tTBILL) |
-| 6 | tUSDC price | Fixed 1.00 in oracle |
+| 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but no public feed prices tTBILL) |
+| 6 | USDC feed max age | Per source: Reflector 15 min, RedStone and Chainlink 24 h (PRD's single 15 min would fail quorum on testnet) |
 | 7 | Redemption: all collateral or only unfilled part | All collateral (simpler); surplus returned to borrower |
 | 8 | Redemption shortfall | Drawn from issuer bond |
 | 9 | Issuer never settles | `force_settle` from bond after deadline |
