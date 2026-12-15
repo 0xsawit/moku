@@ -1,7 +1,7 @@
 # Moku contract interface spec
 
-Status: **draft v0.2 (2026-12-15)**, interface only, no implementation. Items marked
-**[OPEN]** need a decision from Harun before code is written.
+Status: **v0.3 (2026-12-15)**, interface only, no implementation. Decisions Harun made
+on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
 contract stubs in `contracts/*`, and the verified testnet research in
@@ -304,7 +304,7 @@ fn register_issuer(e, issuer: Address, asset: Address, name: String,
 //   (SAC admin defaults to the classic issuer; if the issuer later hands the admin role
 //   to a contract with set_admin, register with that address instead)
 //   transfers `bond` tUSDC issuer -> registry; bond >= params.min_bond
-fn post_bond(e, asset: Address, amount: i128);              // top up, anyone may pay? [OPEN] proposal: issuer only
+fn post_bond(e, asset: Address, amount: i128);              // top up; issuer only (default)
 fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond
 fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges; LTV/threshold may only go down
 fn admin_set_risk_params(e, asset: Address, params: RiskParams); // only_owner; may raise LTV/threshold
@@ -398,10 +398,17 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
     pub last_accrual: u64,
 }
 
-#[contracttype] pub struct RateModel {   // kinked utilization curve [OPEN: values]
-    pub base_bps: u32, pub slope1_bps: u32, pub kink_bps: u32,
-    pub slope2_bps: u32, pub reserve_factor_bps: u32,
+#[contracttype] pub struct RateModel {   // kinked utilization curve (values decided 2026-12-15)
+    pub base_bps: u32,           // 100   -> 1% borrow APR at 0% utilization
+    pub slope1_bps: u32,         // 600   -> 7% at the kink
+    pub kink_bps: u32,           // 8000  -> 80% utilization
+    pub slope2_bps: u32,         // 5300  -> 60% at 100% utilization
+    pub reserve_factor_bps: u32, // 1000  -> 10% of interest to reserves
 }
+// borrow_apr(u) = base + slope1 * min(u, kink) / kink
+//               + slope2 * max(u - kink, 0) / (10_000 - kink)
+// supply_apr(u) = borrow_apr(u) * u / 10_000 * (10_000 - reserve_factor) / 10_000
+// per-second accrual: borrow_index *= 1 + borrow_apr / 10_000 / 31_536_000 (linear per accrual)
 
 #[contracttype] pub struct Account {   // view for UI
     pub collateral: i128, pub debt: i128,
@@ -524,8 +531,8 @@ or HF >= 1 after the bid → status back to `Active`.
 
 `expire_auction`: after `end`, still HF < 1 and `repaid < max_repay`. Moves **all** of the
 borrower's collateral to `redemption_queue.enqueue(...)`, freezes the debt amount
-(no more interest), status `InRedemption`. **[OPEN]** all collateral vs only the
-unfilled part.
+(no more interest), status `InRedemption`. Default: all collateral, not only the unfilled part;
+any surplus after settle goes back to the borrower.
 
 `on_redemption_settled(claim_id, usdc)`: repay debt from `usdc`; surplus → borrower;
 shortfall → `registry.draw_bond(...)` (decided), and only what the bond can't cover is bad debt; status `Closed`.
@@ -549,7 +556,7 @@ market address does not say *whose* tTBILL was taken. Detection is easy
 
 After attribution (any option): `debt_to_cover = debt`, `paid = registry.draw_bond(market, collateral,
 debt_to_cover, market)`, remaining collateral (if partial clawback) returned to the
-borrower when unfrozen **[OPEN]**, `booked_collateral -= taken`, status `Impaired` → `Closed`
+borrower when unfrozen (default), `booked_collateral -= taken`, status `Impaired` → `Closed`
 when fully covered. If bond can't cover: remaining debt becomes bad debt
 (`BadDebt` event) and `bond_ok` turns false, blocking new borrows.
 
@@ -657,7 +664,7 @@ fn enqueue(e, market: Address, borrower: Address, asset: Address, amount: i128) 
 //   market.require_auth() and AllowedMarket; tTBILL already transferred in by market
 fn quote(e, claim_id: u64) -> i128;
 //   amount * NAV * (10_000 - redemption_fee_bps) / 10_000; NAV from oracle
-//   [OPEN] latest NAV reading vs oracle safe_price
+//   uses the latest issuer NAV reading in USD (redemption is at NAV, no closed-market haircut)
 fn settle(e, claim_id: u64);
 //   issuer (registry.issuer_info(asset).issuer).require_auth()
 //   pays quote() tUSDC issuer -> market, tTBILL queue -> issuer,
@@ -740,13 +747,15 @@ reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 
 ---
 
-## 7. Open decisions (summary)
+## 7. Decisions (summary)
 
-| # | Topic | Proposal |
+Rows without **Decided** are defaults; change them in review if needed.
+
+| # | Topic | Choice |
 |---|---|---|
 | 1 | Clawback attribution in `reconcile` | **Decided:** option A, freeze-first rule |
 | 2 | Supplier position | **Decided:** OZ `stellar-tokens` fungible share token "mkUSDC"; credit-market is the token (needs `stellar-tokens` in its Cargo.toml) |
-| 3 | Interest curve values | PRD says 2% base; app design says 1% / 7.05% at 80% kink / 20% at 100%, reserve 10%. Pick one |
+| 3 | Interest curve values | **Decided:** 1% at 0%, 7% at 80% kink, 60% at 100%, reserve 10% (app design's 100% point of 20% must change to 60%) |
 | 4 | NAV age while market closed | **Decided:** 96 h closed, 26 h open (26 h alone fails every weekend; Fri close to Mon open is ~65 h) |
 | 5 | tTBILL source set and quorum | NAV + 2 mock publishers, quorum 2 of 3 (PRD said 2 of 4, but no public feed prices tTBILL) |
 | 6 | USDC feed max age | **Decided:** per source: Reflector 15 min, RedStone and Chainlink 24 h (PRD's single 15 min would fail quorum on testnet) |
@@ -754,5 +763,5 @@ reconcile and the RedStone / Chainlink adapters can follow Dec 21-23.
 | 8 | Redemption shortfall | **Decided:** drawn from issuer bond |
 | 9 | Issuer never settles | **Decided:** `force_settle` from bond after deadline |
 | 10 | Issuer changing risk params with open loans | **Decided:** issuer may only lower LTV / threshold; raising needs admin |
-| 11 | Bond minimum | 50,000 (demo 5,000), still "proposed" in PRD |
+| 11 | Bond minimum | 50,000 (demo 5,000), still marked "proposed" in the PRD |
 | 12 | Shared types crate | New `contracts/moku-types` lib crate (not a contract) |
