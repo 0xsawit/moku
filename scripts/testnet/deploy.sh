@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Deploys Moku to Stellar testnet and seeds it for the first borrow:
+# Deploys Moku to Stellar testnet and seeds it for the first borrow and the
+# three demo scenarios (npm run demo):
 #
-#   1. keys (Friendbot)          5. oracle feeds: USDC median + tTBILL NAV
-#   2. tTBILL flags + SACs       6. issuer registers with a 5,000 tUSDC bond
-#   3. build + deploy contracts  7. authorize market/queue/alice, issue tTBILL
-#   4. wire registry -> market   8. bob supplies 10,000 tUSDC, prices pushed
+#   1. keys (Friendbot)              5. oracle feeds: USDC median + tTBILL NAV
+#   2. tTBILL flags + SACs           6. issuer registers with a 5,000 tUSDC bond
+#   3. build + deploy contracts      7. authorize Moku contracts, liquidator and
+#   4. wire registry/queue -> market    borrowers; allowlist the liquidator
+#                                    8. bob supplies 10,000 tUSDC, prices pushed
 #
 # Order follows docs/testnet-setup.md. Writes deployments/testnet.json.
 # Re-running creates a fresh set of Moku contracts (keys and assets are reused).
@@ -25,9 +27,14 @@ ISSUER=$(ensure_key moku-issuer)      # tTBILL issuer: NAV publisher, SAC admin
 USDC_ISSUER=$(ensure_key moku-usdc)   # mock tUSDC issuer
 PUB_A=$(ensure_key moku-pub-a)        # mock price publisher A
 PUB_B=$(ensure_key moku-pub-b)        # mock price publisher B
-ALICE=$(ensure_key moku-alice)        # borrower
+ALICE=$(ensure_key moku-alice)        # borrower (first borrow, demo A)
 BOB=$(ensure_key moku-bob)            # supplier
+CAROL=$(ensure_key moku-carol)        # borrower, demo B (redemption)
+DAVE=$(ensure_key moku-dave)          # borrower, demo C (clawback)
+LIQ=$(ensure_key moku-liq)            # issuer-approved liquidator
+MALLORY=$(ensure_key moku-mallory)    # not approved: her bids are refused
 echo "admin $ADMIN, issuer $ISSUER, alice $ALICE, bob $BOB" >&2
+echo "carol $CAROL, dave $DAVE, liquidator $LIQ, mallory $MALLORY" >&2
 
 log "2. tTBILL (AUTH_REQUIRED | REVOCABLE | CLAWBACK) and mock tUSDC"
 # Flags first: clawback only applies to trustlines created afterwards.
@@ -42,13 +49,16 @@ TBILL=$(deploy_sac "TBILL:$ISSUER" moku-issuer)
 TUSDC=$(deploy_sac "USDC:$USDC_ISSUER" moku-usdc)
 echo "tTBILL SAC $TBILL, tUSDC SAC $TUSDC" >&2
 
-# Classic trustlines: tUSDC for issuer (bond), bob (supply), alice (borrow);
-# tTBILL for alice. Ignore "already exists" on re-runs.
+# Classic trustlines: tUSDC for issuer (bond, settle), bob (supply), the
+# borrowers and the bidders; tTBILL for the borrowers and bidders.
+# Ignore "already exists" on re-runs.
 trust() { stellar tx new change-trust --source-account "$1" --line "$2" >/dev/null 2>&1 || true; }
 trust moku-issuer "USDC:$USDC_ISSUER"
 trust moku-bob "USDC:$USDC_ISSUER"
-trust moku-alice "USDC:$USDC_ISSUER"
-trust moku-alice "TBILL:$ISSUER"
+for who in alice carol dave liq mallory; do
+  trust "moku-$who" "USDC:$USDC_ISSUER"
+  trust "moku-$who" "TBILL:$ISSUER"
+done
 
 log "3. Build and deploy contracts"
 (cd "$ROOT" && stellar contract build >/dev/null 2>&1)
@@ -60,16 +70,16 @@ deploy() {
 }
 ORACLE=$(deploy oracle guard_oracle --owner "$ADMIN")
 REGISTRY=$(deploy registry issuer_registry --owner "$ADMIN" --bond_token "$TUSDC")
-# redemption-queue is still a stub (owner only); deployed now so the issuer
-# can register a real queue address.
-QUEUE=$(deploy queue redemption_queue --owner "$ADMIN")
+QUEUE=$(deploy queue redemption_queue --owner "$ADMIN" --registry "$REGISTRY" \
+  --oracle "$ORACLE" --pay_token "$TUSDC")
 RATE='{"base_bps":100,"slope1_bps":600,"kink_bps":8000,"slope2_bps":5300,"reserve_factor_bps":1000}'
 MARKET=$(deploy market credit_market --owner "$ADMIN" --collateral "$TBILL" --debt "$TUSDC" \
   --oracle "$ORACLE" --registry "$REGISTRY" --rate "$RATE")
 echo "oracle $ORACLE, registry $REGISTRY, queue $QUEUE, market $MARKET" >&2
 
-log "4. Wire registry -> market"
+log "4. Wire registry and queue -> market"
 invoke moku-admin "$REGISTRY" set_market --asset "$TBILL" --market "$MARKET" >/dev/null
+invoke moku-admin "$QUEUE" set_market --market "$MARKET" --allowed true >/dev/null
 
 log "5. Oracle feeds"
 USDC_CFG=$(cat <<JSON
@@ -108,10 +118,13 @@ invoke moku-issuer "$REGISTRY" register_issuer --issuer "$ISSUER" --asset "$TBIL
   --name "Moku Test T-Bill Fund" --redemption_queue "$QUEUE" --params "$PARAMS" \
   --bond "$(tok 5000)" >/dev/null
 
-log "7. Issuer authorizes Moku contracts and alice, issues 1,000 tTBILL"
+log "7. Issuer authorizes Moku contracts, liquidator and borrowers; allowlists the liquidator"
 invoke moku-issuer "$TBILL" set_authorized --id "$MARKET" --authorize true >/dev/null
 invoke moku-issuer "$TBILL" set_authorized --id "$QUEUE" --authorize true >/dev/null
-invoke moku-issuer "$TBILL" set_authorized --id "$ALICE" --authorize true >/dev/null
+for who in "$ALICE" "$CAROL" "$DAVE" "$LIQ" "$MALLORY"; do
+  invoke moku-issuer "$TBILL" set_authorized --id "$who" --authorize true >/dev/null
+done
+invoke moku-issuer "$REGISTRY" set_liquidator --asset "$TBILL" --who "$LIQ" --allowed true >/dev/null
 invoke moku-issuer "$TBILL" mint --to "$ALICE" --amount "$(tok 1000)" >/dev/null
 
 log "8. Bob supplies 10,000 tUSDC; prices pushed"
@@ -134,7 +147,11 @@ cat >"$DEPLOYMENTS" <<JSON
   "publisher_a": "$PUB_A",
   "publisher_b": "$PUB_B",
   "alice": "$ALICE",
-  "bob": "$BOB"
+  "bob": "$BOB",
+  "carol": "$CAROL",
+  "dave": "$DAVE",
+  "liquidator": "$LIQ",
+  "mallory": "$MALLORY"
 }
 JSON
 
