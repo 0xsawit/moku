@@ -65,22 +65,22 @@ contracts:
           owner: ${account.me}
       testnet:
         type: contract
-        source: CA6OGDJQGS4D4BCCRNWRYTWJNBFNPUVDEIPXEOYVAU4MNJJI2A5PDOFR
+        source: CAECBYVDFCYRXYGOWOPVHBAUKSBCO7KMD2WQYQVGT4F2CBDXGJMVII2S
   issuer-registry:
     networks:
       testnet:
         type: contract
-        source: CBQ6FVM3L3WBBIEVWRWA6AFFICFBTHZIMCOUONBBBNGVGVYEMWTA5J5T
+        source: CAECJWV3JBM2KWG3OOARLY3PZWQ2UOURVO5OJDSBIQJDSTE6JUD5ZGXZ
   credit-market:
     networks:
       testnet:
         type: contract
-        source: CCZ54K32AQZTTDFU7IFPDMTDCNLDXRFUZID5KJ7TMOV7HJBVTE2FZIA5
+        source: CAJZH7OKLD5ZBIE2HYK45G5GTG46JZA6DJ4AK5UI3WVCXP7BUN4GDSCU
   redemption-queue:
     networks:
       testnet:
         type: contract
-        source: CBJRNTUV5377ESDWEXWBTFWOL4MFOOXOZFBBHLXS6K5GCSXMJ6JWZHDO
+        source: CBNEWL3CBKFS5M7HJQGXDO2VCJWVPUHFX772MOMYQKW7YLD7SSWK6UG5
   # tTBILL: classic asset with AUTH_REQUIRED | AUTH_REVOCABLE | CLAWBACK
   ttbill:
     networks:
