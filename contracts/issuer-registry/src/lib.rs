@@ -21,7 +21,10 @@ use soroban_sdk::{
 use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
 
-use crate::events::{ActiveSet, IssuerRegistered, MarketSet, ParamsSet};
+use crate::events::{
+    ActiveSet, BondDrawn, BondPosted, BondWithdrawn, IssuerRegistered, LiquidatorSet, MarketSet,
+    ParamsSet, QueueSet,
+};
 
 #[contract]
 pub struct IssuerRegistry;
@@ -133,6 +136,108 @@ impl IssuerRegistry {
         storage::set_params(e, &asset, &params);
         ParamsSet { asset, params }.publish(e);
         Ok(())
+    }
+
+    /// Issuer tops up its bond.
+    pub fn post_bond(e: &Env, asset: Address, amount: i128) -> Result<(), RegistryError> {
+        storage::bump_instance(e);
+        let info = storage::issuer(e, &asset);
+        info.issuer.require_auth();
+        if amount <= 0 {
+            return Err(RegistryError::InvalidAmount);
+        }
+
+        TokenClient::new(e, &storage::bond_token(e)).transfer(
+            &info.issuer,
+            &e.current_contract_address(),
+            &amount,
+        );
+        let new_balance = storage::bond(e, &asset) + amount;
+        storage::set_bond(e, &asset, new_balance);
+        BondPosted { asset, amount, new_balance }.publish(e);
+        Ok(())
+    }
+
+    /// Issuer takes back bond above `min_bond`.
+    pub fn withdraw_bond(e: &Env, asset: Address, amount: i128) -> Result<(), RegistryError> {
+        storage::bump_instance(e);
+        let info = storage::issuer(e, &asset);
+        info.issuer.require_auth();
+        if amount <= 0 {
+            return Err(RegistryError::InvalidAmount);
+        }
+
+        let new_balance = storage::bond(e, &asset) - amount;
+        if new_balance < storage::params(e, &asset).min_bond {
+            return Err(RegistryError::BondBelowMinimum);
+        }
+        storage::set_bond(e, &asset, new_balance);
+        TokenClient::new(e, &storage::bond_token(e)).transfer(
+            &e.current_contract_address(),
+            &info.issuer,
+            &amount,
+        );
+        BondWithdrawn { asset, amount, new_balance }.publish(e);
+        Ok(())
+    }
+
+    /// Issuer adds or removes a liquidator allowed to bid in auctions.
+    pub fn set_liquidator(e: &Env, asset: Address, who: Address, allowed: bool) {
+        storage::bump_instance(e);
+        storage::issuer(e, &asset).issuer.require_auth();
+        storage::set_liquidator(e, &asset, &who, allowed);
+        LiquidatorSet { asset, who, allowed }.publish(e);
+    }
+
+    /// Issuer points to a new redemption queue.
+    pub fn set_redemption_queue(e: &Env, asset: Address, queue: Address) {
+        storage::bump_instance(e);
+        let mut info = storage::issuer(e, &asset);
+        info.issuer.require_auth();
+        info.redemption_queue = queue.clone();
+        storage::set_issuer(e, &asset, &info);
+        QueueSet { asset, queue }.publish(e);
+    }
+
+    // ------------------------------------------------------------ market / queue
+
+    /// Pays `min(amount, bond)` tUSDC to `to` and returns what was paid.
+    ///
+    /// Only the asset's credit-market (after a clawback or a redemption
+    /// shortfall) or its redemption queue (`force_settle`) may draw, and the
+    /// caller contract must authorize the call.
+    pub fn draw_bond(
+        e: &Env,
+        caller: Address,
+        asset: Address,
+        amount: i128,
+        to: Address,
+    ) -> Result<i128, RegistryError> {
+        caller.require_auth();
+        storage::bump_instance(e);
+        let info = storage::issuer(e, &asset);
+        let is_market = storage::market(e, &asset) == Some(caller.clone());
+        if !is_market && caller != info.redemption_queue {
+            return Err(RegistryError::NotMarket);
+        }
+        if amount < 0 {
+            return Err(RegistryError::InvalidAmount);
+        }
+
+        let bond = storage::bond(e, &asset);
+        let paid = amount.min(bond);
+        if paid == 0 {
+            return Ok(0);
+        }
+        let new_balance = bond - paid;
+        storage::set_bond(e, &asset, new_balance);
+        TokenClient::new(e, &storage::bond_token(e)).transfer(
+            &e.current_contract_address(),
+            &to,
+            &paid,
+        );
+        BondDrawn { asset, to, amount: paid, new_balance }.publish(e);
+        Ok(paid)
     }
 
     // ------------------------------------------------------------ views
