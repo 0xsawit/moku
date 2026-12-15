@@ -1,0 +1,36 @@
+//! Risk parameter validation.
+
+use moku_types::{RegistryError, RiskParams};
+
+/// Hard ranges every parameter set must respect, whoever sets it.
+pub fn validate_ranges(p: &RiskParams) -> Result<(), RegistryError> {
+    let ok = p.max_ltv_bps > 0
+        && p.max_ltv_bps < p.liq_threshold_bps
+        && p.liq_threshold_bps <= 9_500
+        && p.close_factor_bps >= 1
+        && p.close_factor_bps <= 10_000
+        && p.max_bonus_bps <= 2_000
+        && p.auction_window_secs >= 60
+        && p.redemption_fee_bps <= 500
+        && p.settle_deadline_secs >= 60
+        && p.borrow_cap >= 0
+        && p.min_bond >= 0;
+    if ok { Ok(()) } else { Err(RegistryError::InvalidParams) }
+}
+
+/// Extra rule when the **issuer** changes params on a live market
+/// (decided 2026-12-15): the issuer may only make the market safer.
+/// - `max_ltv_bps` and `liq_threshold_bps` may only go down,
+/// - `min_bond` may only go up (otherwise the issuer could lower it and then
+///   withdraw the bond that protects suppliers).
+///
+/// Anything else needs the Moku admin (`admin_set_risk_params`).
+pub fn check_issuer_change(old: &RiskParams, new: &RiskParams) -> Result<(), RegistryError> {
+    if new.max_ltv_bps > old.max_ltv_bps
+        || new.liq_threshold_bps > old.liq_threshold_bps
+        || new.min_bond < old.min_bond
+    {
+        return Err(RegistryError::ParamIncreaseNeedsAdmin);
+    }
+    Ok(())
+}

@@ -10,14 +10,18 @@
 //! The contract owner (OZ `Ownable`) is the Moku admin, never the issuer.
 
 mod events;
+mod params;
 mod storage;
 
-use moku_types::{IssuerInfo, RiskParams};
-use soroban_sdk::{Address, Env, contract, contractimpl};
+use moku_types::{IssuerInfo, RegistryError, RiskParams};
+use soroban_sdk::{
+    Address, Env, String, contract, contractimpl,
+    token::{StellarAssetClient, TokenClient},
+};
 use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
 
-use crate::events::{ActiveSet, MarketSet};
+use crate::events::{ActiveSet, IssuerRegistered, MarketSet, ParamsSet};
 
 #[contract]
 pub struct IssuerRegistry;
@@ -49,6 +53,86 @@ impl IssuerRegistry {
         info.active = active;
         storage::set_issuer(e, &asset, &info);
         ActiveSet { asset, active }.publish(e);
+    }
+
+    /// Admin override for risk params: may also raise LTV / threshold or
+    /// lower `min_bond` (still within the hard ranges).
+    #[only_owner]
+    pub fn admin_set_risk_params(e: &Env, asset: Address, params: RiskParams) -> Result<(), RegistryError> {
+        storage::bump_instance(e);
+        storage::issuer(e, &asset); // must be registered
+        params::validate_ranges(&params)?;
+        storage::set_params(e, &asset, &params);
+        ParamsSet { asset, params }.publish(e);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ issuer
+
+    /// Registers the issuer of `asset` and takes its first bond.
+    ///
+    /// `issuer` must be the SAC admin of `asset` (by default the classic
+    /// issuer account G...). `bond` tUSDC moves issuer -> registry and must
+    /// cover `params.min_bond`.
+    pub fn register_issuer(
+        e: &Env,
+        issuer: Address,
+        asset: Address,
+        name: String,
+        redemption_queue: Address,
+        params: RiskParams,
+        bond: i128,
+    ) -> Result<(), RegistryError> {
+        issuer.require_auth();
+        storage::bump_instance(e);
+
+        if storage::has_issuer(e, &asset) {
+            return Err(RegistryError::AlreadyRegistered);
+        }
+        if StellarAssetClient::new(e, &asset).admin() != issuer {
+            return Err(RegistryError::NotAssetIssuer);
+        }
+        params::validate_ranges(&params)?;
+        if bond < params.min_bond {
+            return Err(RegistryError::BondBelowMinimum);
+        }
+
+        if bond > 0 {
+            TokenClient::new(e, &storage::bond_token(e)).transfer(
+                &issuer,
+                &e.current_contract_address(),
+                &bond,
+            );
+        }
+
+        let info = IssuerInfo {
+            issuer: issuer.clone(),
+            asset: asset.clone(),
+            name: name.clone(),
+            redemption_queue,
+            active: true,
+        };
+        storage::set_issuer(e, &asset, &info);
+        storage::set_bond(e, &asset, bond);
+        storage::set_params(e, &asset, &params);
+
+        IssuerRegistered { asset: asset.clone(), issuer, name, bond }.publish(e);
+        ParamsSet { asset, params }.publish(e);
+        Ok(())
+    }
+
+    /// Issuer updates its risk params. It may only make the market safer
+    /// (lower LTV / threshold, higher `min_bond`); see `params.rs`.
+    pub fn set_risk_params(e: &Env, asset: Address, params: RiskParams) -> Result<(), RegistryError> {
+        storage::bump_instance(e);
+        let info = storage::issuer(e, &asset);
+        info.issuer.require_auth();
+
+        params::validate_ranges(&params)?;
+        params::check_issuer_change(&storage::params(e, &asset), &params)?;
+        storage::set_params(e, &asset, &params);
+        ParamsSet { asset, params }.publish(e);
+        Ok(())
     }
 
     // ------------------------------------------------------------ views
