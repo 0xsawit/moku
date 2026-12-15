@@ -37,9 +37,9 @@ use stellar_tokens::fungible::{
 };
 
 use crate::events::{
-    Accrued, AuctionClosed, AuctionStarted, BadDebt, Bid, Borrow, CollateralIn, CollateralOut,
-    PositionFrozen, RedemptionSettled, Repay, SentToRedemption, Supply, SurplusClaimed,
-    WithdrawSupply,
+    Accrued, AuctionClosed, AuctionStarted, BadDebt, Bid, Borrow, ClawbackDetected, CollateralIn,
+    CollateralOut, PositionFrozen, RedemptionSettled, Repay, SentToRedemption, Supply,
+    SurplusClaimed, WithdrawSupply,
 };
 use crate::types::{
     Account, Auction, Config, MarketState, Position, PositionStatus, RateModel, Redemption,
@@ -422,6 +422,68 @@ impl CreditMarket {
         pos.frozen = frozen;
         storage::set_position(e, &borrower, &pos);
         PositionFrozen { borrower, frozen }.publish(e);
+    }
+
+    /// Anyone, after the issuer clawed back tTBILL from the market.
+    ///
+    /// Clawback from the market's single balance doesn't say whose collateral
+    /// was taken, so (decided: option A, freeze-first) the shortfall is
+    /// attributed to a **frozen** borrower: frozen in the market or
+    /// deauthorized on the tTBILL SAC. `taken = min(shortfall, collateral)`.
+    /// The issuer bond then repays the borrower's whole debt; what the bond
+    /// can't cover is bad debt. Collateral left over stays with the borrower
+    /// (they can withdraw it once unfrozen). Returns the tTBILL taken.
+    pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &borrower);
+        if !pos.frozen && guards::is_authorized(e, &cfg.collateral, &borrower) {
+            return Err(MarketError::BorrowerNotFrozen);
+        }
+        if !matches!(
+            pos.status,
+            PositionStatus::Active | PositionStatus::InAuction
+        ) {
+            return Err(MarketError::WrongStatus);
+        }
+
+        let held = TokenClient::new(e, &cfg.collateral).balance(&e.current_contract_address());
+        let taken = (s.booked_collateral - held).min(pos.collateral);
+        if taken <= 0 {
+            return Err(MarketError::NoShortfall);
+        }
+        pos.collateral -= taken;
+        s.booked_collateral -= taken;
+        if pos.status == PositionStatus::InAuction {
+            storage::remove_auction(e, &borrower);
+        }
+
+        // the issuer took the collateral, so its bond repays the debt
+        let debt = health::debt(&pos, &s);
+        s.total_debt_shares -= pos.debt_shares;
+        pos.debt_shares = 0;
+        let covered = if debt > 0 {
+            Self::cover_from_bond(e, &cfg, &borrower, debt)
+        } else {
+            0
+        };
+        s.cash += covered;
+
+        pos.status = if pos.collateral == 0 {
+            PositionStatus::Closed
+        } else {
+            PositionStatus::Active
+        };
+        storage::set_position(e, &borrower, &pos);
+        storage::set_state(e, &s);
+
+        ClawbackDetected {
+            borrower,
+            taken,
+            debt_covered_by_bond: covered,
+        }
+        .publish(e);
+        Ok(taken)
     }
 
     // ------------------------------------------------------------ liquidation: Dutch auction
