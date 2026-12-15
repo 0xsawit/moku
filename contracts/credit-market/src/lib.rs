@@ -229,7 +229,11 @@ impl CreditMarket {
         let cfg = storage::config(e);
         let mut pos = storage::position(e, &from);
         if pos.status == PositionStatus::Closed {
-            pos = Position::empty(); // reopen a fully settled position
+            // reopen a fully settled position; an issuer freeze stays
+            pos = Position {
+                frozen: pos.frozen,
+                ..Position::empty()
+            };
         }
 
         // clear Moku errors instead of the SAC's generic #11
