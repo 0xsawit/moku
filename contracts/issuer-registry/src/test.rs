@@ -205,6 +205,36 @@ fn issuer_can_only_make_params_safer() {
     assert_eq!(s.registry.risk_params(&s.tbill), demo_params());
 }
 
+/// Audit 2026-12-16 (A3): bonus, redemption fee and settle deadline are read
+/// live by running auctions and claims, so the issuer may only lower them.
+#[test]
+fn issuer_may_only_lower_bonus_fee_and_settle_deadline() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    let mut lower = demo_params();
+    lower.max_bonus_bps = 400;
+    lower.redemption_fee_bps = 25;
+    lower.settle_deadline_secs = 120;
+    s.registry.set_risk_params(&s.tbill, &lower);
+    assert_eq!(s.registry.risk_params(&s.tbill), lower);
+
+    let raises: [fn(&mut RiskParams); 3] = [
+        |p| p.max_bonus_bps = 2_000,
+        |p| p.redemption_fee_bps = 500,
+        |p| p.settle_deadline_secs = 10 * 31_536_000,
+    ];
+    for raise in raises {
+        let mut p = lower.clone();
+        raise(&mut p);
+        let res = s.registry.try_set_risk_params(&s.tbill, &p);
+        assert_eq!(res, Err(Ok(RegistryError::ParamIncreaseNeedsAdmin)));
+        s.registry.admin_set_risk_params(&s.tbill, &p); // the admin may
+        s.registry.admin_set_risk_params(&s.tbill, &lower);
+    }
+    assert_eq!(s.registry.risk_params(&s.tbill), lower);
+}
+
 #[test]
 fn bond_top_up_and_withdraw_keeps_minimum() {
     let s = setup();
