@@ -1,9 +1,9 @@
 # Moku contract interface spec
 
-Status: **v0.5 (2026-12-16)**. All four contracts are implemented: guard-oracle,
+Status: **v0.6 (2026-12-16)**. All four contracts are implemented: guard-oracle,
 issuer-registry and the borrow path (PR #4), then redemption-queue, the Dutch auction,
-the redemption fallback and `reconcile` (v0.5). Where the code differs from this text,
-see section 8. Decisions Harun made
+the redemption fallback and `reconcile` (v0.5), then the fixes from the 2026-12-16
+audit (v0.6). Where the code differs from this text, see section 8. Decisions Harun made
 on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
@@ -298,6 +298,7 @@ fn __constructor(e, owner: Address, bond_token: Address);
 
 // --- admin ---
 fn set_market(e, asset: Address, market: Address);          // only_owner
+fn set_redemption_queue(e, asset: Address, queue: Address); // only_owner (v0.6), also before registration
 fn set_active(e, asset: Address, active: bool);             // only_owner (kill switch)
 
 // --- issuer ---
@@ -306,18 +307,19 @@ fn register_issuer(e, issuer: Address, asset: Address, name: String,
 //   issuer.require_auth(); checks issuer == StellarAssetClient(asset).admin()
 //   (SAC admin defaults to the classic issuer; if the issuer later hands the admin role
 //   to a contract with set_admin, register with that address instead)
+//   redemption_queue must be the admin-wired queue (QueueNotApproved, v0.6)
 //   transfers `bond` tUSDC issuer -> registry; bond >= params.min_bond
 fn post_bond(e, asset: Address, amount: i128);              // top up; issuer only (default)
 fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond
-fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges; LTV/threshold may only go down
+fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges; one-way rules below
 fn admin_set_risk_params(e, asset: Address, params: RiskParams); // only_owner; may raise LTV/threshold
 fn set_liquidator(e, asset: Address, who: Address, allowed: bool); // issuer
-fn set_redemption_queue(e, asset: Address, queue: Address); // issuer
 
 // --- market-only ---
 fn draw_bond(e, caller: Address, asset: Address, amount: i128, to: Address) -> i128;
-//   caller.require_auth() where caller is Market(asset) or IssuerInfo.redemption_queue
-//   (queue needs it for force_settle); pays min(amount, bond); returns paid amount
+//   caller.require_auth() where caller is the admin-wired Market(asset) or Queue(asset)
+//   (queue needs it for force_settle); `to` must be Market(asset) (RecipientNotMarket);
+//   pays min(amount, bond); returns paid amount
 
 // --- views ---
 fn issuer_info(e, asset: Address) -> IssuerInfo;
@@ -329,10 +331,16 @@ fn bond_ok(e, asset: Address) -> bool;                      // active && bond >=
 
 Param validation in `set_risk_params`: `max_ltv < liq_threshold <= 9500`,
 `close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window >= 60`,
-`redemption_fee <= 500`. Decided 2026-12-15: the issuer may only **lower**
-`max_ltv_bps` and `liq_threshold_bps` (`ParamIncreaseNeedsAdmin` otherwise); raising
-them goes through `admin_set_risk_params` (only_owner). Other fields stay issuer-set
-within the ranges above.
+`redemption_fee <= 500`. One-way rules for the issuer (`ParamIncreaseNeedsAdmin`
+otherwise; the other way goes through `admin_set_risk_params`, only_owner):
+
+- Decided 2026-12-15: `max_ltv_bps` and `liq_threshold_bps` may only go **down**,
+  `min_bond` may only go **up**.
+- Decided 2026-12-16: `max_bonus_bps`, `redemption_fee_bps` and `settle_deadline_secs`
+  may only go **down** (running auctions and claims read them live).
+
+`close_factor_bps`, `auction_window_secs` and `borrow_cap` stay issuer-set within the
+ranges above.
 
 ### Events
 
@@ -358,6 +366,9 @@ within the ranges above.
 | 7 | `InsufficientBond` |
 | 8 | `IssuerInactive` |
 | 9 | `ParamIncreaseNeedsAdmin` |
+| 10 | `InvalidAmount` |
+| 11 | `QueueNotApproved` (v0.6) |
+| 12 | `RecipientNotMarket` (v0.6) |
 
 ---
 
@@ -809,6 +820,18 @@ Differences between the code and the sections above, and why.
 | market views | | `auction`, `redemption(claim_id)`, `unclaimed(who)`; `Position.claim_id` | UI and demo |
 | market `repay` / `bid` | transfer `min(amount, debt)` | transfer exactly `amount` (what the payer signed), then refund what was not used | interest accrues between simulation and execution, so `min(amount, debt)` changed the transfer and the signed auth no longer matched (found on testnet) |
 | market accrual | | every accruing call writes `MarketState`, even when nothing accrued | otherwise the footprint depends on the second the call was simulated in, and the tx fails on chain when interest does accrue (found on testnet) |
+
+### v0.6: fixes from the 2026-12-16 audit
+
+| Where | Before | Now | Why |
+|---|---|---|---|
+| registry `set_redemption_queue` | issuer | only_owner, also before `register_issuer`; stored as `Queue(asset)` and mirrored into `IssuerInfo.redemption_queue` | the issuer could name its own account as the queue and draw the bond to itself (A1) |
+| registry `register_issuer` | any queue | must name the admin-wired queue (`QueueNotApproved`, 11) | same hole at registration |
+| registry `draw_bond` | caller = market or `IssuerInfo.redemption_queue`, any `to` | caller = admin-wired market or queue, `to` must be the market (`RecipientNotMarket`, 12) | both callers always pay the market |
+| registry | | view `redemption_queue(asset)` | scripts and UI |
+| registry `set_risk_params` | only LTV, threshold, min_bond were one-way | also bonus, redemption fee and settle deadline may only go down | a higher bonus or fee hit running auctions and claims; a longer deadline blocked `force_settle` (A3) |
+| market `bid` | any running auction | refused with `PositionHealthy` when HF >= 1 at bid time | a borrower who repaid, or whose price recovered, still paid the bonus (A2) |
+| market `expire_auction` | only after `end` | also before `end` once the position is healthy again (returns 0) | so a cured borrower isn't stuck `InAuction` |
 
 Testnet setup (scripts/testnet/deploy.sh): tTBILL uses NYSE hours (Mon-Fri 13:30-20:00 UTC),
 so outside them the collateral is priced at NAV - 2% and the borrow limit for 1,000 tTBILL
