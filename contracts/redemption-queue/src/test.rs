@@ -122,6 +122,7 @@ fn setup<'a>() -> T<'a> {
     );
 
     registry.set_market(&tbill.address, &market.address);
+    registry.set_redemption_queue(&tbill.address, &queue.address);
     usdc.mint(&issuer, &(20_000 * UNIT));
     registry.register_issuer(
         &issuer,

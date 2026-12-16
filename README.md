@@ -8,7 +8,7 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 | --- | --- |
 | `contracts/moku-types` | Shared units, fixed-point math, SEP-40 types and cross-contract interfaces (library, not deployed) |
 | `contracts/guard-oracle` | USDC/USD median of Reflector + RedStone + Chainlink; tTBILL from issuer NAV + 2 publishers; staleness, deviation, quorum and market-hours guards; SEP-40 read surface |
-| `contracts/issuer-registry` | Issuer bond (tUSDC), liquidator allowlist, risk params (issuer can only make them safer) |
+| `contracts/issuer-registry` | Issuer bond (tUSDC; only the admin-wired market and redemption queue can draw it, and only into the market), liquidator allowlist, risk params (the issuer can only lower LTV, threshold, bonus, redemption fee and settle deadline, and only raise the bond minimum) |
 | `contracts/credit-market` | Supply tUSDC for mkUSDC shares, lock tTBILL, borrow / repay, kinked interest, per-position freeze, Dutch auction for allowlisted liquidators, redemption fallback, clawback `reconcile` |
 | `contracts/redemption-queue` | Unsold collateral waits here until the issuer buys it back at NAV minus a fee; after the deadline anyone can make the issuer bond pay (`force_settle`) |
 | `scripts/testnet/` | Deploy + seed testnet, refresh prices, run the first borrow |
@@ -27,15 +27,15 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 
 ## Testnet deployment
 
-Live on Stellar testnet since 2026-12-15 23:10 UTC (`deployments/testnet.json`; tx hashes
+Live on Stellar testnet since 2026-12-16 12:54 UTC (`deployments/testnet.json`; tx hashes
 are also logged locally in `deployments/testnet-txs.log`):
 
 | Contract | ID |
 | --- | --- |
-| guard-oracle | [`CAECBYVDFCYRXYGOWOPVHBAUKSBCO7KMD2WQYQVGT4F2CBDXGJMVII2S`](https://stellar.expert/explorer/testnet/contract/CAECBYVDFCYRXYGOWOPVHBAUKSBCO7KMD2WQYQVGT4F2CBDXGJMVII2S) |
-| issuer-registry | [`CAECJWV3JBM2KWG3OOARLY3PZWQ2UOURVO5OJDSBIQJDSTE6JUD5ZGXZ`](https://stellar.expert/explorer/testnet/contract/CAECJWV3JBM2KWG3OOARLY3PZWQ2UOURVO5OJDSBIQJDSTE6JUD5ZGXZ) |
-| credit-market (mkUSDC) | [`CAJZH7OKLD5ZBIE2HYK45G5GTG46JZA6DJ4AK5UI3WVCXP7BUN4GDSCU`](https://stellar.expert/explorer/testnet/contract/CAJZH7OKLD5ZBIE2HYK45G5GTG46JZA6DJ4AK5UI3WVCXP7BUN4GDSCU) |
-| redemption-queue | [`CBNEWL3CBKFS5M7HJQGXDO2VCJWVPUHFX772MOMYQKW7YLD7SSWK6UG5`](https://stellar.expert/explorer/testnet/contract/CBNEWL3CBKFS5M7HJQGXDO2VCJWVPUHFX772MOMYQKW7YLD7SSWK6UG5) |
+| guard-oracle | [`CADDYBBHY4V6SG6CEEPS5YRTSPGQJIBAE6Z5NNWZINO6V26R5FGUZCVO`](https://stellar.expert/explorer/testnet/contract/CADDYBBHY4V6SG6CEEPS5YRTSPGQJIBAE6Z5NNWZINO6V26R5FGUZCVO) |
+| issuer-registry | [`CDWORWFWPB6EYZKRJHWFCYQLKEZRHBGIP7TFCA7NSRJDFZAPRAKS32EU`](https://stellar.expert/explorer/testnet/contract/CDWORWFWPB6EYZKRJHWFCYQLKEZRHBGIP7TFCA7NSRJDFZAPRAKS32EU) |
+| credit-market (mkUSDC) | [`CADKYCJ3QZ6SZFSVYL6RVK72CKTVYWWCYSTXYPTRRYC5O4H7NVLKIAWR`](https://stellar.expert/explorer/testnet/contract/CADKYCJ3QZ6SZFSVYL6RVK72CKTVYWWCYSTXYPTRRYC5O4H7NVLKIAWR) |
+| redemption-queue | [`CAD5LWJ2XIZS6QDEBXO5M7AHL22PP7GVUPFSLQHIHT32P5ICPOYJHV4P`](https://stellar.expert/explorer/testnet/contract/CAD5LWJ2XIZS6QDEBXO5M7AHL22PP7GVUPFSLQHIHT32P5ICPOYJHV4P) |
 | tTBILL SAC (auth required, revocable, clawback) | [`CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK`](https://stellar.expert/explorer/testnet/contract/CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK) |
 | tUSDC SAC (**mock**, self-minted) | [`CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS`](https://stellar.expert/explorer/testnet/contract/CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS) |
 
@@ -73,12 +73,28 @@ window runs while A waits for its bid.
 
 | | Scenario | What happens on chain | Proves |
 | --- | --- | --- | --- |
-| A | Approved liquidation | The issuer publishes NAV 0.80 (HF < 1). A keeper starts the Dutch auction. mallory, not on the issuer's allowlist, bids and is refused (`NotApprovedLiquidator`). After ~60 s (bonus ~2.5%) the approved liquidator repays 50% of the debt and takes tTBILL + bonus; HF is back above 1 | oracle, health factor, Dutch auction, allowlist |
+| A | Approved liquidation | The issuer and both mock publishers publish 0.80 (HF < 1; while the US market is open, the issuer NAV alone would be dropped as an outlier, while it is closed the NAV alone counts, minus 2%). A keeper starts the Dutch auction. mallory, not on the issuer's allowlist, bids and is refused (`NotApprovedLiquidator`). After ~60 s (bonus ~2.5%) the approved liquidator repays 50% of the debt and takes tTBILL + bonus; HF is back above 1 | oracle, health factor, Dutch auction, allowlist |
 | B | No bidder, redemption fallback | Same drop, nobody bids. After the 120 s window `expire_auction` sends all collateral to the redemption queue and freezes the debt. The issuer settles at NAV minus 0.5%; the debt is repaid and carol gets the surplus | no stuck collateral, no bad debt from thin markets |
 | C | Freeze and clawback | The issuer freezes dave's position (his next borrow fails with `AccountFrozen`), claws back his 1,000 tTBILL from the market, anyone calls `reconcile`: the issuer bond repays the debt, the bond drops by that amount and `bond_ok` turns false until the issuer tops up | issuer powers respected, suppliers lose nothing |
 
 The demo resets its borrowers first and leaves the market ready for the next run
 (bond topped up, NAV back to 1.00), so the demo can run several times in a row.
+
+## Known limitations
+
+- **Clawback attribution is freeze-first.** All collateral sits in one market balance, so
+  `reconcile` books a shortfall against a borrower the issuer has frozen. A clawback
+  without a freeze waits until the issuer freezes someone; with two frozen borrowers,
+  whoever calls `reconcile` first decides which one the shortfall belongs to. `reconcile`
+  repays the borrower's whole debt from the bond, even after a partial clawback.
+- **The bond is finite.** It covers clawbacks and redemption shortfalls up to its size
+  (5,000 tUSDC on testnet, against a 10,000 tUSDC borrow cap); beyond that suppliers
+  absorb the bad debt. If the bond is empty, `force_settle` still redeems the collateral
+  and pays nothing.
+- **The issuer is trusted for some things.** It publishes the NAV, which alone prices
+  tTBILL while the market is closed (or force-closed). It can still change the close
+  factor, the auction window (60 s minimum) and the borrow cap within the hard ranges.
+  Liquidations and bids only happen while the health factor is below 1.
 
 ## Commands
 

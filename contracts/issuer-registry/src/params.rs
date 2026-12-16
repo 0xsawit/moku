@@ -22,17 +22,24 @@ pub fn validate_ranges(p: &RiskParams) -> Result<(), RegistryError> {
     }
 }
 
-/// Extra rule when the **issuer** changes params on a live market
-/// (decided 2026-12-15): the issuer may only make the market safer.
-/// - `max_ltv_bps` and `liq_threshold_bps` may only go down,
-/// - `min_bond` may only go up (otherwise the issuer could lower it and then
-///   withdraw the bond that protects suppliers).
+/// Extra rule when the **issuer** changes params on a live market: it may
+/// only move them in the direction that protects suppliers and borrowers.
+/// - `max_ltv_bps` and `liq_threshold_bps` may only go down (decided 2026-12-15),
+/// - `min_bond` may only go up (decided 2026-12-15; otherwise the issuer could
+///   lower it and then withdraw the bond that protects suppliers),
+/// - `max_bonus_bps`, `redemption_fee_bps` and `settle_deadline_secs` may only
+///   go down (decided 2026-12-16): these are read live, so a higher bonus or
+///   fee would apply to running auctions and claims, and a longer deadline
+///   would keep `force_settle` from ever paying.
 ///
-/// Anything else needs the Moku admin (`admin_set_risk_params`).
+/// The other way needs the Moku admin (`admin_set_risk_params`).
 pub fn check_issuer_change(old: &RiskParams, new: &RiskParams) -> Result<(), RegistryError> {
     if new.max_ltv_bps > old.max_ltv_bps
         || new.liq_threshold_bps > old.liq_threshold_bps
         || new.min_bond < old.min_bond
+        || new.max_bonus_bps > old.max_bonus_bps
+        || new.redemption_fee_bps > old.redemption_fee_bps
+        || new.settle_deadline_secs > old.settle_deadline_secs
     {
         return Err(RegistryError::ParamIncreaseNeedsAdmin);
     }

@@ -171,6 +171,7 @@ fn setup<'a>() -> T<'a> {
 
     // registry: market wiring, issuer registers with a 5_000 tUSDC bond
     registry.set_market(&tbill.address, &market.address);
+    registry.set_redemption_queue(&tbill.address, &queue.address);
     usdc.mint(&issuer, &(10_000 * UNIT));
     registry.register_issuer(
         &issuer,
@@ -667,6 +668,61 @@ fn bid_checks_close_factor_and_sac_authorization() {
     t.market
         .bid(&t.liq, &t.borrower, &(a.max_repay - 100 * UNIT));
     assert_eq!(t.market.auction(&t.borrower), None);
+}
+
+/// Audit 2026-12-16 (A2): bids used to go through on a position that was
+/// healthy again, so a borrower who repaid during the auction still paid the
+/// liquidation bonus.
+#[test]
+fn bid_refuses_a_position_that_is_healthy_again() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 85 * ONE / 100); // HF 0.97
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+
+    // the borrower cures the position by repaying 200 (repay is always allowed)
+    t.usdc.mint(&t.borrower, &(200 * UNIT));
+    t.market.repay(&t.borrower, &t.borrower, &(200 * UNIT));
+    assert!(t.market.account(&t.borrower).health_factor >= 10_000_000);
+    advance(&t, 60);
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &a.max_repay),
+        err(MarketError::PositionHealthy)
+    );
+    assert_eq!(t.tbill_token.balance(&t.liq), 0);
+
+    // anyone closes the auction early; the borrower can borrow again
+    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    assert_eq!(t.market.auction(&t.borrower), None);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Active
+    );
+    t.market.borrow(&t.borrower, &UNIT);
+}
+
+#[test]
+fn bid_refuses_after_the_price_recovers() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 85 * ONE / 100);
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 60);
+    set_prices(&t, ONE, ONE); // NAV back to 1.00, HF 1.14
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &a.max_repay),
+        err(MarketError::PositionHealthy)
+    );
+}
+
+#[test]
+fn unhealthy_auction_cannot_be_closed_early() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 85 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 60);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::AuctionNotEnded)
+    );
 }
 
 #[test]
