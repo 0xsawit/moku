@@ -562,6 +562,10 @@ impl CreditMarket {
     /// all of it and pays proportionally less (the market takes `repay` and
     /// refunds the difference, see `repay`). The auction closes once
     /// `max_repay` is reached or the health factor is back to >= 1.
+    ///
+    /// Refused with `PositionHealthy` when the health factor is already >= 1
+    /// (the price recovered or the borrower repaid during the auction);
+    /// anyone can then close the auction with `expire_auction`.
     pub fn bid(
         e: &Env,
         liquidator: Address,
@@ -593,6 +597,11 @@ impl CreditMarket {
         let debt = health::debt(&pos, &s);
         let params = guards::risk_params(e, &cfg);
         let price = guards::price(e, &cfg)?;
+        // only unhealthy positions can be liquidated, at bid time too
+        let value = health::collateral_value(pos.collateral, price);
+        if debt == 0 || health::health_factor(value, params.liq_threshold_bps, debt) >= HF_SCALE {
+            return Err(MarketError::PositionHealthy);
+        }
         let bonus = health::bonus_bps(params.max_bonus_bps, a.start, a.end, e.ledger().timestamp());
 
         let requested = repay;
@@ -661,25 +670,31 @@ impl CreditMarket {
     /// Anyone, after the auction window: if the position is still unhealthy,
     /// all its collateral goes to the issuer's redemption queue and the debt
     /// is frozen until the issuer pays (status `InRedemption`). Returns the
-    /// claim id. If the position recovered meanwhile (price up, debt
-    /// repaid), the auction just closes and 0 is returned.
+    /// claim id. If the position recovered (price up, debt repaid), the
+    /// auction just closes and 0 is returned; that is allowed before the
+    /// window ends too, so a healthy borrower isn't stuck `InAuction`.
     pub fn expire_auction(e: &Env, borrower: Address) -> Result<u64, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
         let mut pos = storage::position(e, &borrower);
         let a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
-        if e.ledger().timestamp() < a.end {
-            return Err(MarketError::AuctionNotEnded);
-        }
+        let ended = e.ledger().timestamp() >= a.end;
         guards::market_not_frozen(e, &cfg)?;
         guards::account_not_frozen(e, &cfg, &borrower, &pos)?;
 
         let debt = health::debt(&pos, &s);
         let params = guards::risk_params(e, &cfg);
-        let price = guards::price(e, &cfg)?;
+        let price = match guards::price(e, &cfg) {
+            Ok(price) => price,
+            Err(_) if !ended => return Err(MarketError::AuctionNotEnded),
+            Err(err) => return Err(err),
+        };
         let value = health::collateral_value(pos.collateral, price);
         let recovered =
             debt == 0 || health::health_factor(value, params.liq_threshold_bps, debt) >= HF_SCALE;
+        if !ended && !recovered {
+            return Err(MarketError::AuctionNotEnded);
+        }
         storage::remove_auction(e, &borrower);
         if recovered || pos.collateral == 0 {
             // Nothing to redeem. (No collateral but debt left: the bids took
