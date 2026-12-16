@@ -12,7 +12,7 @@ use soroban_sdk::{Address, Env, token::StellarAssetClient};
 use crate::errors::MarketError;
 use crate::types::{Config, Position, PositionStatus};
 
-fn is_authorized(e: &Env, token: &Address, who: &Address) -> bool {
+pub fn is_authorized(e: &Env, token: &Address, who: &Address) -> bool {
     // try_: an account without a trustline errors instead of returning false
     matches!(
         StellarAssetClient::new(e, token).try_authorized(who),

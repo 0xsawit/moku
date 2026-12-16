@@ -44,6 +44,30 @@ pub fn liquidation_price(collateral: i128, debt: i128, liq_threshold_bps: u32) -
     )
 }
 
+/// Dutch auction bonus at `now`: 0 at `start`, rising linearly to
+/// `max_bonus_bps` at `end`, capped there.
+pub fn bonus_bps(max_bonus_bps: u32, start: u64, end: u64, now: u64) -> u32 {
+    if end <= start || now >= end {
+        return max_bonus_bps;
+    }
+    let elapsed = now.saturating_sub(start);
+    (max_bonus_bps as u64 * elapsed / (end - start)) as u32
+}
+
+/// tTBILL a liquidator gets for repaying `repay` tUSDC at `bonus_bps`:
+/// `repay * (1 + bonus) / price`, rounded down (against the liquidator).
+pub fn collateral_for_repay(repay: i128, bonus_bps: u32, price: i128) -> i128 {
+    let with_bonus = mul_div_floor(repay, BPS + bonus_bps as i128, BPS);
+    mul_div_floor(with_bonus, PRICE_SCALE, price)
+}
+
+/// Inverse of `collateral_for_repay`: the tUSDC repay that buys exactly
+/// `collateral` tTBILL, rounded up (against the liquidator).
+pub fn repay_for_collateral(collateral: i128, bonus_bps: u32, price: i128) -> i128 {
+    let value = mul_div_ceil(collateral, price, PRICE_SCALE);
+    mul_div_ceil(value, BPS, BPS + bonus_bps as i128)
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -63,5 +87,27 @@ mod test {
             87_500_000_000_000
         );
         assert_eq!(health_factor(value, 8_000, 0), i128::MAX);
+    }
+
+    #[test]
+    fn dutch_bonus_rises_linearly_then_caps() {
+        assert_eq!(bonus_bps(500, 100, 220, 100), 0);
+        assert_eq!(bonus_bps(500, 100, 220, 160), 250); // halfway
+        assert_eq!(bonus_bps(500, 100, 220, 220), 500);
+        assert_eq!(bonus_bps(500, 100, 220, 9_999), 500);
+    }
+
+    #[test]
+    fn prd_worked_example() {
+        // price 0.85, repay 350 at the full 5% bonus -> 367.50 USD of tTBILL
+        let price = 85 * PRICE_SCALE / 100;
+        let out = collateral_for_repay(350 * UNIT, 500, price);
+        assert_eq!(collateral_value(out, price), 3_674_999_999); // 367.4999999
+        // 1000 - out left, debt 350 -> HF 1.10
+        let left = collateral_value(1_000 * UNIT - out, price);
+        assert_eq!(health_factor(left, 8_000, 350 * UNIT), 11_028_571);
+        // the inverse buys at least that much collateral
+        let repay = repay_for_collateral(out, 500, price);
+        assert!(repay <= 350 * UNIT && collateral_for_repay(repay, 500, price) >= out - 1);
     }
 }

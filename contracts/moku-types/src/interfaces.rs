@@ -68,3 +68,43 @@ pub trait RegistryInterface {
     /// `caller` must be the asset's market or redemption queue and must authorize.
     fn draw_bond(env: Env, caller: Address, asset: Address, amount: i128, to: Address) -> i128;
 }
+
+// ---------------------------------------------------------------- redemption queue
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum QueueError {
+    NotMarket = 1,
+    UnknownClaim = 2,
+    AlreadySettled = 3,
+    NavUnavailable = 4,
+    NotIssuer = 5,
+    DeadlineNotReached = 6,
+    InvalidAmount = 7,
+}
+
+/// The part of redemption-queue that credit-market calls.
+#[contractclient(name = "QueueClient")]
+pub trait QueueInterface {
+    /// Registers a claim for `amount` tTBILL the market already sent to the
+    /// queue. `market` must authorize (it is the calling contract) and be
+    /// allowed by the queue owner. Returns the claim id (starts at 1).
+    fn enqueue(
+        env: Env,
+        market: Address,
+        borrower: Address,
+        asset: Address,
+        amount: i128,
+    ) -> Result<u64, QueueError>;
+}
+
+// ---------------------------------------------------------------- credit market
+
+/// The callback redemption-queue makes into credit-market once a claim is
+/// paid (by the issuer, or from the bond after the deadline). The queue has
+/// already sent `usdc_amount` tUSDC to the market when it calls this.
+#[contractclient(name = "MarketCallbackClient")]
+pub trait MarketCallbackInterface {
+    fn on_redemption_settled(env: Env, claim_id: u64, usdc_amount: i128);
+}

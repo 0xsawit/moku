@@ -9,9 +9,10 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 | `contracts/moku-types` | Shared units, fixed-point math, SEP-40 types and cross-contract interfaces (library, not deployed) |
 | `contracts/guard-oracle` | USDC/USD median of Reflector + RedStone + Chainlink; tTBILL from issuer NAV + 2 publishers; staleness, deviation, quorum and market-hours guards; SEP-40 read surface |
 | `contracts/issuer-registry` | Issuer bond (tUSDC), liquidator allowlist, risk params (issuer can only make them safer) |
-| `contracts/credit-market` | Supply tUSDC for mkUSDC shares, lock tTBILL, borrow / repay, kinked interest, per-position freeze |
-| `contracts/redemption-queue` | Queued tTBILL redemptions (stub, next PR) |
+| `contracts/credit-market` | Supply tUSDC for mkUSDC shares, lock tTBILL, borrow / repay, kinked interest, per-position freeze, Dutch auction for allowlisted liquidators, redemption fallback, clawback `reconcile` |
+| `contracts/redemption-queue` | Unsold collateral waits here until the issuer buys it back at NAV minus a fee; after the deadline anyone can make the issuer bond pay (`force_settle`) |
 | `scripts/testnet/` | Deploy + seed testnet, refresh prices, run the first borrow |
+| `scripts/demo/` | `npm run demo`: the three demo scenarios on testnet |
 | `deployments/` | Testnet contract IDs and tx hashes |
 | `app/` | React + Vite frontend |
 | `app-lib/` | Shared frontend lib; generated contract clients land in `app-lib/clients/` |
@@ -26,18 +27,20 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 
 ## Testnet deployment
 
-Live on Stellar testnet (`deployments/testnet.json`, tx hashes in `deployments/testnet-txs.log`):
+Live on Stellar testnet since 2026-12-15 23:10 UTC (`deployments/testnet.json`; tx hashes
+are also logged locally in `deployments/testnet-txs.log`):
 
 | Contract | ID |
 | --- | --- |
-| guard-oracle | [`CCVSYSGN2CS4AHJ3ZEG67G2WFJSI5PDDEOZUBCWODY63FLCH77FSNZHB`](https://stellar.expert/explorer/testnet/contract/CCVSYSGN2CS4AHJ3ZEG67G2WFJSI5PDDEOZUBCWODY63FLCH77FSNZHB) |
-| issuer-registry | [`CBB2FAZ4L2C2UPPSPJ6BG5VKLHBEO5BCUXFGWL743JGRK6GCFGG5II6K`](https://stellar.expert/explorer/testnet/contract/CBB2FAZ4L2C2UPPSPJ6BG5VKLHBEO5BCUXFGWL743JGRK6GCFGG5II6K) |
-| credit-market (mkUSDC) | [`CDLWLGZUKFNDCUB5UX5MZP6M6S7TTRJCLYFA2TBOQRTSYLLRHSCJUOPV`](https://stellar.expert/explorer/testnet/contract/CDLWLGZUKFNDCUB5UX5MZP6M6S7TTRJCLYFA2TBOQRTSYLLRHSCJUOPV) |
-| redemption-queue (stub) | [`CBE4FII3U64BJFBUXXXM7KZ6ZN4GPRT76BVDQFYAR462TW46W4WGHLEX`](https://stellar.expert/explorer/testnet/contract/CBE4FII3U64BJFBUXXXM7KZ6ZN4GPRT76BVDQFYAR462TW46W4WGHLEX) |
-| tTBILL SAC (auth required, revocable, clawback) | [`CCFCOWKL6NHRTE4DJ2GPADUNRK2VDEGVH3TAMN5TU24EOGGN5KYU7JST`](https://stellar.expert/explorer/testnet/contract/CCFCOWKL6NHRTE4DJ2GPADUNRK2VDEGVH3TAMN5TU24EOGGN5KYU7JST) |
-| tUSDC SAC (**mock**, self-minted) | [`CBQWV3ZHCMVROIIHLIWKBUPTGNDIVTSQ2MGH4TQXYSQRXU4ZZB63EWO5`](https://stellar.expert/explorer/testnet/contract/CBQWV3ZHCMVROIIHLIWKBUPTGNDIVTSQ2MGH4TQXYSQRXU4ZZB63EWO5) |
+| guard-oracle | [`CAECBYVDFCYRXYGOWOPVHBAUKSBCO7KMD2WQYQVGT4F2CBDXGJMVII2S`](https://stellar.expert/explorer/testnet/contract/CAECBYVDFCYRXYGOWOPVHBAUKSBCO7KMD2WQYQVGT4F2CBDXGJMVII2S) |
+| issuer-registry | [`CAECJWV3JBM2KWG3OOARLY3PZWQ2UOURVO5OJDSBIQJDSTE6JUD5ZGXZ`](https://stellar.expert/explorer/testnet/contract/CAECJWV3JBM2KWG3OOARLY3PZWQ2UOURVO5OJDSBIQJDSTE6JUD5ZGXZ) |
+| credit-market (mkUSDC) | [`CAJZH7OKLD5ZBIE2HYK45G5GTG46JZA6DJ4AK5UI3WVCXP7BUN4GDSCU`](https://stellar.expert/explorer/testnet/contract/CAJZH7OKLD5ZBIE2HYK45G5GTG46JZA6DJ4AK5UI3WVCXP7BUN4GDSCU) |
+| redemption-queue | [`CBNEWL3CBKFS5M7HJQGXDO2VCJWVPUHFX772MOMYQKW7YLD7SSWK6UG5`](https://stellar.expert/explorer/testnet/contract/CBNEWL3CBKFS5M7HJQGXDO2VCJWVPUHFX772MOMYQKW7YLD7SSWK6UG5) |
+| tTBILL SAC (auth required, revocable, clawback) | [`CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK`](https://stellar.expert/explorer/testnet/contract/CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK) |
+| tUSDC SAC (**mock**, self-minted) | [`CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS`](https://stellar.expert/explorer/testnet/contract/CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS) |
 
-First end-to-end borrow (2026-12-15): alice locked 1,000 tTBILL and borrowed 650 tUSDC
+First end-to-end borrow (2026-12-15, on the previous deployment from [PR 4](https://github.com/0xsawit/moku/pull/4)): alice locked
+1,000 tTBILL and borrowed 650 tUSDC
 ([tx](https://stellar.expert/explorer/testnet/tx/560acbe365a4933755d1b188cef2e53f60be80a6ef50d557a4c0b01db8e2c62a)),
 health factor 1.21. USDC/USD came from the median of the real Reflector, RedStone and
 Chainlink testnet feeds; tTBILL from the issuer NAV (the US market was closed, so NAV - 2%).
@@ -50,10 +53,32 @@ tTBILL price publishers next to the issuer NAV are keys we control.
 Needs the Stellar CLI 30.x, Rust and Node. Creates `moku-*` keys funded by Friendbot.
 
 ```bash
+npm run demo              # the three demo scenarios below (deploys first on a fresh clone)
+npm run demo -- b         # just one scenario: a, b or c
 npm run testnet:deploy    # deploy + seed everything, writes deployments/testnet.json
 npm run testnet:borrow    # alice deposits 1,000 tTBILL and borrows 650 tUSDC
 npm run testnet:prices    # re-publish the tTBILL NAV (needed at least every 26 h)
 ```
+
+The demo needs keys that can sign for the issuer, the publishers and the borrowers, so on
+a machine without the `moku-*` keys it first runs `testnet:deploy` (about 4 minutes)
+and uses that fresh deployment.
+
+## Demo scenarios
+
+`npm run demo` runs all three on testnet in about 7 minutes and prints every transaction
+with its stellar.expert link. Each borrower (alice, carol, dave) deposits 1,000 tTBILL and
+borrows 650 tUSDC first. Carol's auction (B) starts together with alice's (A), so B's 120 s
+window runs while A waits for its bid.
+
+| | Scenario | What happens on chain | Proves |
+| --- | --- | --- | --- |
+| A | Approved liquidation | The issuer publishes NAV 0.80 (HF < 1). A keeper starts the Dutch auction. mallory, not on the issuer's allowlist, bids and is refused (`NotApprovedLiquidator`). After ~60 s (bonus ~2.5%) the approved liquidator repays 50% of the debt and takes tTBILL + bonus; HF is back above 1 | oracle, health factor, Dutch auction, allowlist |
+| B | No bidder, redemption fallback | Same drop, nobody bids. After the 120 s window `expire_auction` sends all collateral to the redemption queue and freezes the debt. The issuer settles at NAV minus 0.5%; the debt is repaid and carol gets the surplus | no stuck collateral, no bad debt from thin markets |
+| C | Freeze and clawback | The issuer freezes dave's position (his next borrow fails with `AccountFrozen`), claws back his 1,000 tTBILL from the market, anyone calls `reconcile`: the issuer bond repays the debt, the bond drops by that amount and `bond_ok` turns false until the issuer tops up | issuer powers respected, suppliers lose nothing |
+
+The demo resets its borrowers first and leaves the market ready for the next run
+(bond topped up, NAV back to 1.00), so the demo can run several times in a row.
 
 ## Commands
 

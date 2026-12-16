@@ -5,9 +5,10 @@
 //! permissioned RWA token with freeze / clawback) and borrow tUSDC against it.
 //! Risk params come live from issuer-registry, prices from guard-oracle.
 //!
-//! This PR covers the milestone path: supply / withdraw, collateral,
-//! borrow / repay, interest, the per-position freeze. Auctions, the
-//! redemption fallback and `reconcile` follow in the liquidation PR.
+//! Unhealthy positions go to a Dutch auction where only issuer-approved
+//! liquidators may buy; if nobody does, the collateral goes to the issuer's
+//! redemption queue. If the issuer claws back collateral from a frozen
+//! position, `reconcile` repays the debt from the issuer bond.
 
 mod errors;
 mod events;
@@ -20,7 +21,7 @@ pub mod types;
 pub use errors::MarketError;
 
 use moku_types::{
-    HF_SCALE, INDEX_SCALE, RegistryClient,
+    BPS, HF_SCALE, INDEX_SCALE, QueueClient, RegistryClient,
     math::{mul_div_ceil, mul_div_floor},
 };
 use soroban_sdk::{
@@ -36,9 +37,13 @@ use stellar_tokens::fungible::{
 };
 
 use crate::events::{
-    Accrued, Borrow, CollateralIn, CollateralOut, PositionFrozen, Repay, Supply, WithdrawSupply,
+    Accrued, AuctionClosed, AuctionStarted, BadDebt, Bid, Borrow, ClawbackDetected, CollateralIn,
+    CollateralOut, PositionFrozen, RedemptionSettled, Repay, SentToRedemption, Supply,
+    SurplusClaimed, WithdrawSupply,
 };
-use crate::types::{Account, Config, MarketState, Position, PositionStatus, RateModel};
+use crate::types::{
+    Account, Auction, Config, MarketState, Position, PositionStatus, RateModel, Redemption,
+};
 
 /// Shares minted to the market itself on the first supply, so the share
 /// price can't be inflated by donating to an empty vault (ERC-4626 trick).
@@ -88,6 +93,7 @@ impl CreditMarket {
                 cash: 0,
                 reserves: 0,
                 booked_collateral: 0,
+                in_redemption: 0,
                 last_accrual: e.ledger().timestamp(),
             },
         );
@@ -357,6 +363,12 @@ impl CreditMarket {
     /// `from` pays up to `amount` tUSDC of `on_behalf`'s debt; returns what
     /// was repaid (capped at the debt). Never blocked: not by pause, freeze
     /// or a missing oracle price.
+    ///
+    /// To repay everything, pass a bit more than `debt_of`: the market takes
+    /// exactly `amount` and refunds what is left over. (The payer signs the
+    /// exact transfer amount when the tx is simulated, and interest keeps
+    /// accruing until it executes, so taking `min(amount, debt)` would make
+    /// the signature stale.)
     pub fn repay(
         e: &Env,
         from: Address,
@@ -382,7 +394,7 @@ impl CreditMarket {
             mul_div_floor(repaid, INDEX_SCALE, s.borrow_index)
         };
 
-        Self::debt_token(e).transfer(&from, e.current_contract_address(), &repaid);
+        Self::take_exact(e, &from, amount, repaid);
         pos.debt_shares -= shares;
         s.total_debt_shares -= shares;
         s.cash += repaid;
@@ -418,6 +430,381 @@ impl CreditMarket {
         PositionFrozen { borrower, frozen }.publish(e);
     }
 
+    /// Anyone, after the issuer clawed back tTBILL from the market.
+    ///
+    /// Clawback from the market's single balance doesn't say whose collateral
+    /// was taken, so (decided: option A, freeze-first) the shortfall is
+    /// attributed to a **frozen** borrower: frozen in the market or
+    /// deauthorized on the tTBILL SAC. `taken = min(shortfall, collateral)`.
+    /// The issuer bond then repays the borrower's whole debt; what the bond
+    /// can't cover is bad debt. Collateral left over stays with the borrower
+    /// (they can withdraw it once unfrozen). Returns the tTBILL taken.
+    pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &borrower);
+        if !pos.frozen && guards::is_authorized(e, &cfg.collateral, &borrower) {
+            return Err(MarketError::BorrowerNotFrozen);
+        }
+        if !matches!(
+            pos.status,
+            PositionStatus::Active | PositionStatus::InAuction
+        ) {
+            return Err(MarketError::WrongStatus);
+        }
+
+        let held = TokenClient::new(e, &cfg.collateral).balance(&e.current_contract_address());
+        let taken = (s.booked_collateral - held).min(pos.collateral);
+        if taken <= 0 {
+            return Err(MarketError::NoShortfall);
+        }
+        pos.collateral -= taken;
+        s.booked_collateral -= taken;
+        if pos.status == PositionStatus::InAuction {
+            storage::remove_auction(e, &borrower);
+        }
+
+        // the issuer took the collateral, so its bond repays the debt
+        let debt = health::debt(&pos, &s);
+        s.total_debt_shares -= pos.debt_shares;
+        pos.debt_shares = 0;
+        let covered = if debt > 0 {
+            Self::cover_from_bond(e, &cfg, &borrower, debt)
+        } else {
+            0
+        };
+        s.cash += covered;
+
+        pos.status = if pos.collateral == 0 {
+            PositionStatus::Closed
+        } else {
+            PositionStatus::Active
+        };
+        storage::set_position(e, &borrower, &pos);
+        storage::set_state(e, &s);
+
+        ClawbackDetected {
+            borrower,
+            taken,
+            debt_covered_by_bond: covered,
+        }
+        .publish(e);
+        Ok(taken)
+    }
+
+    // ------------------------------------------------------------ liquidation: Dutch auction
+
+    /// Anyone (usually a keeper) starts the Dutch auction of a position whose
+    /// health factor is below 1. Up to `close_factor` of the debt can then be
+    /// repaid by approved liquidators at a bonus that grows from 0 to
+    /// `max_bonus_bps` over `auction_window_secs`.
+    pub fn start_auction(
+        e: &Env,
+        keeper: Address,
+        borrower: Address,
+    ) -> Result<Auction, MarketError> {
+        keeper.require_auth();
+        let s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &borrower);
+        if pos.status == PositionStatus::InAuction {
+            return Err(MarketError::AuctionActive);
+        }
+        guards::active(&pos)?;
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &borrower, &pos)?;
+
+        let debt = health::debt(&pos, &s);
+        let params = guards::risk_params(e, &cfg);
+        let price = guards::price(e, &cfg)?;
+        let value = health::collateral_value(pos.collateral, price);
+        if debt == 0 || health::health_factor(value, params.liq_threshold_bps, debt) >= HF_SCALE {
+            return Err(MarketError::PositionHealthy);
+        }
+
+        let now = e.ledger().timestamp();
+        let auction = Auction {
+            start: now,
+            end: now + params.auction_window_secs,
+            max_repay: mul_div_floor(debt, params.close_factor_bps as i128, BPS),
+            repaid: 0,
+        };
+        pos.status = PositionStatus::InAuction;
+        storage::set_position(e, &borrower, &pos);
+        storage::set_auction(e, &borrower, &auction);
+
+        AuctionStarted {
+            borrower,
+            keeper,
+            debt,
+            max_repay: auction.max_repay,
+            end: auction.end,
+        }
+        .publish(e);
+        Ok(auction)
+    }
+
+    /// The bonus a bid gets right now, in bps.
+    pub fn current_bonus_bps(e: &Env, borrower: Address) -> Result<u32, MarketError> {
+        let a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
+        let params = guards::risk_params(e, &storage::config(e));
+        Ok(health::bonus_bps(
+            params.max_bonus_bps,
+            a.start,
+            a.end,
+            e.ledger().timestamp(),
+        ))
+    }
+
+    /// An issuer-approved liquidator repays `repay` tUSDC of the borrower's
+    /// debt and receives tTBILL worth `repay * (1 + bonus)`. Returns the
+    /// tTBILL sent. If the collateral can't cover that, the liquidator gets
+    /// all of it and pays proportionally less (the market takes `repay` and
+    /// refunds the difference, see `repay`). The auction closes once
+    /// `max_repay` is reached or the health factor is back to >= 1.
+    pub fn bid(
+        e: &Env,
+        liquidator: Address,
+        borrower: Address,
+        repay: i128,
+    ) -> Result<i128, MarketError> {
+        liquidator.require_auth();
+        if repay <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &borrower);
+        let mut a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
+
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &borrower, &pos)?;
+        if !RegistryClient::new(e, &cfg.registry).is_liquidator(&cfg.collateral, &liquidator) {
+            return Err(MarketError::NotApprovedLiquidator);
+        }
+        // checked here for a clear error; the SAC would refuse the transfer (#11)
+        if !guards::is_authorized(e, &cfg.collateral, &liquidator) {
+            return Err(MarketError::LiquidatorNotAuthorized);
+        }
+        if repay > a.max_repay - a.repaid {
+            return Err(MarketError::RepayExceedsCloseFactor);
+        }
+
+        let debt = health::debt(&pos, &s);
+        let params = guards::risk_params(e, &cfg);
+        let price = guards::price(e, &cfg)?;
+        let bonus = health::bonus_bps(params.max_bonus_bps, a.start, a.end, e.ledger().timestamp());
+
+        let requested = repay;
+        let mut repay = repay.min(debt);
+        let mut out = health::collateral_for_repay(repay, bonus, price);
+        if out > pos.collateral {
+            // not enough collateral for repay + bonus: take all, pay less
+            out = pos.collateral;
+            repay = health::repay_for_collateral(out, bonus, price).min(repay);
+        }
+        if repay <= 0 || out <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+
+        // same share math as `repay`: fewer shares burned when rounding
+        let shares = if repay == debt {
+            pos.debt_shares
+        } else {
+            mul_div_floor(repay, INDEX_SCALE, s.borrow_index)
+        };
+        Self::take_exact(e, &liquidator, requested, repay);
+        pos.debt_shares -= shares;
+        s.total_debt_shares -= shares;
+        s.cash += repay;
+        pos.collateral -= out;
+        s.booked_collateral -= out;
+        a.repaid += repay;
+
+        let debt_after = health::debt(&pos, &s);
+        let value_after = health::collateral_value(pos.collateral, price);
+        let healthy =
+            health::health_factor(value_after, params.liq_threshold_bps, debt_after) >= HF_SCALE;
+        let closed = a.repaid >= a.max_repay || healthy;
+        if closed {
+            pos.status = PositionStatus::Active;
+            storage::remove_auction(e, &borrower);
+        } else {
+            storage::set_auction(e, &borrower, &a);
+        }
+        storage::set_position(e, &borrower, &pos);
+        storage::set_state(e, &s);
+        TokenClient::new(e, &cfg.collateral).transfer(
+            &e.current_contract_address(),
+            &liquidator,
+            &out,
+        );
+
+        Bid {
+            borrower: borrower.clone(),
+            liquidator,
+            repay,
+            collateral_out: out,
+            bonus_bps: bonus,
+        }
+        .publish(e);
+        if closed {
+            AuctionClosed {
+                borrower,
+                repaid_total: a.repaid,
+            }
+            .publish(e);
+        }
+        Ok(out)
+    }
+
+    /// Anyone, after the auction window: if the position is still unhealthy,
+    /// all its collateral goes to the issuer's redemption queue and the debt
+    /// is frozen until the issuer pays (status `InRedemption`). Returns the
+    /// claim id. If the position recovered meanwhile (price up, debt
+    /// repaid), the auction just closes and 0 is returned.
+    pub fn expire_auction(e: &Env, borrower: Address) -> Result<u64, MarketError> {
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+        let mut pos = storage::position(e, &borrower);
+        let a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
+        if e.ledger().timestamp() < a.end {
+            return Err(MarketError::AuctionNotEnded);
+        }
+        guards::market_not_frozen(e, &cfg)?;
+        guards::account_not_frozen(e, &cfg, &borrower, &pos)?;
+
+        let debt = health::debt(&pos, &s);
+        let params = guards::risk_params(e, &cfg);
+        let price = guards::price(e, &cfg)?;
+        let value = health::collateral_value(pos.collateral, price);
+        let recovered =
+            debt == 0 || health::health_factor(value, params.liq_threshold_bps, debt) >= HF_SCALE;
+        storage::remove_auction(e, &borrower);
+        if recovered || pos.collateral == 0 {
+            // Nothing to redeem. (No collateral but debt left: the bids took
+            // it all; the debt stays and can be repaid.)
+            pos.status = PositionStatus::Active;
+            storage::set_position(e, &borrower, &pos);
+            AuctionClosed {
+                borrower,
+                repaid_total: a.repaid,
+            }
+            .publish(e);
+            return Ok(0);
+        }
+
+        // debt leaves the interest-bearing pool and waits for the queue
+        let collateral = pos.collateral;
+        s.total_debt_shares -= pos.debt_shares;
+        s.in_redemption += debt;
+        s.booked_collateral -= collateral;
+
+        let market = e.current_contract_address();
+        let queue = RegistryClient::new(e, &cfg.registry)
+            .issuer_info(&cfg.collateral)
+            .redemption_queue;
+        TokenClient::new(e, &cfg.collateral).transfer(&market, &queue, &collateral);
+        // the market is the calling contract, so its auth for enqueue is implicit
+        let claim_id =
+            QueueClient::new(e, &queue).enqueue(&market, &borrower, &cfg.collateral, &collateral);
+
+        storage::set_redemption(
+            e,
+            &Redemption {
+                claim_id,
+                borrower: borrower.clone(),
+                queue,
+                collateral,
+                debt,
+            },
+        );
+        pos.collateral = 0;
+        pos.debt_shares = 0;
+        pos.status = PositionStatus::InRedemption;
+        pos.claim_id = claim_id;
+        storage::set_position(e, &borrower, &pos);
+        storage::set_state(e, &s);
+
+        SentToRedemption {
+            borrower,
+            collateral,
+            debt,
+            claim_id,
+        }
+        .publish(e);
+        Ok(claim_id)
+    }
+
+    // ------------------------------------------------------------ redemption callback
+
+    /// Called by the redemption queue once a claim is paid; the queue has
+    /// already sent `usdc_amount` tUSDC here. Repays the frozen debt; a
+    /// surplus goes to the borrower, a shortfall is drawn from the issuer
+    /// bond, and only what the bond can't cover is bad debt.
+    pub fn on_redemption_settled(
+        e: &Env,
+        claim_id: u64,
+        usdc_amount: i128,
+    ) -> Result<(), MarketError> {
+        let r = storage::redemption(e, claim_id).ok_or(MarketError::UnknownClaim)?;
+        r.queue.require_auth();
+        if usdc_amount < 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let mut s = Self::accrue_now(e);
+        let cfg = storage::config(e);
+
+        s.in_redemption -= r.debt;
+        s.cash += usdc_amount;
+        let (surplus, shortfall) = if usdc_amount >= r.debt {
+            let surplus = usdc_amount - r.debt;
+            s.cash -= surplus;
+            (surplus, 0)
+        } else {
+            let shortfall = r.debt - usdc_amount;
+            s.cash += Self::cover_from_bond(e, &cfg, &r.borrower, shortfall);
+            (0, shortfall)
+        };
+
+        let mut pos = storage::position(e, &r.borrower);
+        pos.status = PositionStatus::Closed;
+        storage::set_position(e, &r.borrower, &pos);
+        storage::remove_redemption(e, claim_id);
+        storage::set_state(e, &s);
+        if surplus > 0 {
+            Self::pay_surplus(e, &r.borrower, surplus);
+        }
+
+        RedemptionSettled {
+            borrower: r.borrower,
+            usdc: usdc_amount,
+            surplus,
+            shortfall,
+        }
+        .publish(e);
+        Ok(())
+    }
+
+    /// Takes tUSDC a surplus transfer could not deliver (e.g. the borrower
+    /// had no tUSDC trustline when the redemption settled).
+    pub fn claim_surplus(e: &Env, to: Address) -> Result<i128, MarketError> {
+        to.require_auth();
+        storage::bump_instance(e);
+        let amount = storage::unclaimed(e, &to);
+        if amount <= 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        storage::set_unclaimed(e, &to, 0);
+        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+        SurplusClaimed {
+            borrower: to,
+            amount,
+        }
+        .publish(e);
+        Ok(amount)
+    }
+
     // ------------------------------------------------------------ keeper / views
 
     /// Accrues interest up to now. Every state-changing call does this first.
@@ -431,7 +818,7 @@ impl CreditMarket {
         let s = Self::current_state(e);
         let cfg = storage::config(e);
         let pos = storage::position(e, &who);
-        let debt = health::debt(&pos, &s);
+        let debt = Self::position_debt(e, &pos, &s);
 
         let (value, limit, hf, liq_px) = if pos.collateral == 0 && debt == 0 {
             (0, 0, i128::MAX, 0)
@@ -459,9 +846,23 @@ impl CreditMarket {
         }
     }
 
-    /// Debt with interest up to now; needs no price (unlike `account`).
+    /// Debt with interest up to now (or the frozen debt while in
+    /// redemption); needs no price (unlike `account`).
     pub fn debt_of(e: &Env, who: Address) -> i128 {
-        health::debt(&storage::position(e, &who), &Self::current_state(e))
+        Self::position_debt(e, &storage::position(e, &who), &Self::current_state(e))
+    }
+
+    pub fn auction(e: &Env, borrower: Address) -> Option<Auction> {
+        storage::auction(e, &borrower)
+    }
+
+    pub fn redemption(e: &Env, claim_id: u64) -> Option<Redemption> {
+        storage::redemption(e, claim_id)
+    }
+
+    /// tUSDC waiting in `claim_surplus` for `who`.
+    pub fn unclaimed(e: &Env, who: Address) -> i128 {
+        storage::unclaimed(e, &who)
     }
 
     pub fn position(e: &Env, who: Address) -> Position {
@@ -511,6 +912,58 @@ impl CreditMarket {
         TokenClient::new(e, &storage::config(e).debt)
     }
 
+    /// Takes exactly `signed` tUSDC from `payer` (the amount they signed for)
+    /// and refunds what `used` didn't need.
+    fn take_exact(e: &Env, payer: &Address, signed: i128, used: i128) {
+        let market = e.current_contract_address();
+        let token = Self::debt_token(e);
+        token.transfer(payer, &market, &signed);
+        if signed > used {
+            token.transfer(&market, payer, &(signed - used));
+        }
+    }
+
+    /// Interest-bearing debt, or the frozen debt while `InRedemption`.
+    fn position_debt(e: &Env, pos: &Position, s: &MarketState) -> i128 {
+        if pos.status == PositionStatus::InRedemption {
+            storage::redemption(e, pos.claim_id).map_or(0, |r| r.debt)
+        } else {
+            health::debt(pos, s)
+        }
+    }
+
+    /// Draws up to `amount` tUSDC from the issuer bond into the market and
+    /// returns what was paid; the rest is bad debt (suppliers absorb it).
+    fn cover_from_bond(e: &Env, cfg: &Config, borrower: &Address, amount: i128) -> i128 {
+        let market = e.current_contract_address();
+        // the market is the calling contract, so its auth for draw_bond is implicit
+        let paid = RegistryClient::new(e, &cfg.registry).draw_bond(
+            &market,
+            &cfg.collateral,
+            &amount,
+            &market,
+        );
+        if paid < amount {
+            BadDebt {
+                borrower: borrower.clone(),
+                amount: amount - paid,
+            }
+            .publish(e);
+        }
+        paid
+    }
+
+    /// Sends a redemption surplus to the borrower. If the transfer fails
+    /// (no trustline, deauthorized), it is kept for `claim_surplus`, so one
+    /// borrower can't block the issuer's settle.
+    fn pay_surplus(e: &Env, borrower: &Address, amount: i128) {
+        let sent =
+            Self::debt_token(e).try_transfer(&e.current_contract_address(), borrower, &amount);
+        if !matches!(sent, Ok(Ok(()))) {
+            storage::set_unclaimed(e, borrower, storage::unclaimed(e, borrower) + amount);
+        }
+    }
+
     fn current_state(e: &Env) -> MarketState {
         interest::accrued(
             &storage::state(e),
@@ -520,19 +973,22 @@ impl CreditMarket {
     }
 
     /// Accrue, store and return the fresh state.
+    ///
+    /// The state is written even when nothing accrued. Otherwise a call
+    /// simulated in the same second as the last accrual would only read the
+    /// instance, and fail when it runs a ledger later and does write it
+    /// ("access outside the footprint").
     fn accrue_now(e: &Env) -> MarketState {
         storage::bump_instance(e);
         let before = storage::state(e);
         let s = Self::current_state(e);
-        if s != before {
-            storage::set_state(e, &s);
-            if s.borrow_index != before.borrow_index {
-                Accrued {
-                    borrow_index: s.borrow_index,
-                    reserves: s.reserves,
-                }
-                .publish(e);
+        storage::set_state(e, &s);
+        if s.borrow_index != before.borrow_index {
+            Accrued {
+                borrow_index: s.borrow_index,
+                reserves: s.reserves,
             }
+            .publish(e);
         }
         s
     }

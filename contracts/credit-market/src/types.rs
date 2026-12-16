@@ -25,6 +25,8 @@ pub struct Position {
     pub status: PositionStatus,
     /// Issuer freeze flag, per position (not a SAC freeze of the market).
     pub frozen: bool,
+    /// Redemption claim while `InRedemption` (and after it settles); 0 = none.
+    pub claim_id: u64,
 }
 
 impl Position {
@@ -34,8 +36,40 @@ impl Position {
             debt_shares: 0,
             status: PositionStatus::Active,
             frozen: false,
+            claim_id: 0,
         }
     }
+}
+
+/// Dutch auction of an unhealthy position. The liquidation bonus grows
+/// linearly from 0 at `start` to `max_bonus_bps` at `end`; bids are still
+/// accepted after `end` (at the max bonus) until someone calls
+/// `expire_auction`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Auction {
+    pub start: u64,
+    /// start + auction_window_secs
+    pub end: u64,
+    /// close_factor * debt when the auction started.
+    pub max_repay: i128,
+    /// tUSDC repaid by bids so far.
+    pub repaid: i128,
+}
+
+/// A position whose collateral went to the redemption queue. Its debt is
+/// frozen (no more interest) until the queue pays.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Redemption {
+    pub claim_id: u64,
+    pub borrower: Address,
+    /// Queue that holds the collateral; only it may call back.
+    pub queue: Address,
+    /// tTBILL sent to the queue.
+    pub collateral: i128,
+    /// Debt at the time of the expiry, frozen.
+    pub debt: i128,
 }
 
 /// Kinked utilization curve (values decided 2026-12-15):
@@ -75,6 +109,9 @@ pub struct MarketState {
     pub reserves: i128,
     /// Sum of all positions' collateral.
     pub booked_collateral: i128,
+    /// Frozen debt of positions waiting for the redemption queue. Still owed
+    /// to suppliers, but earns no interest.
+    pub in_redemption: i128,
     pub last_accrual: u64,
 }
 

@@ -29,9 +29,10 @@ pub fn total_debt(s: &MarketState) -> i128 {
     mul_div_ceil(s.total_debt_shares, s.borrow_index, INDEX_SCALE)
 }
 
-/// What suppliers own: cash + debt - reserves.
+/// What suppliers own: cash + debt + debt waiting for the redemption
+/// queue - reserves.
 pub fn total_assets(s: &MarketState) -> i128 {
-    s.cash + total_debt(s) - s.reserves
+    s.cash + total_debt(s) + s.in_redemption - s.reserves
 }
 
 /// tUSDC that can leave the market (borrows, supplier withdrawals).
@@ -39,13 +40,14 @@ pub fn available_cash(s: &MarketState) -> i128 {
     s.cash - s.reserves
 }
 
-/// Utilization in bps: debt / (cash + debt - reserves), capped at 100%.
+/// Utilization in bps: tUSDC out of the market (debt + debt waiting for
+/// the redemption queue) / total assets, capped at 100%.
 pub fn utilization_bps(s: &MarketState) -> u32 {
     let assets = total_assets(s);
     if assets <= 0 {
         return 0;
     }
-    (mul_div_floor(total_debt(s), BPS, assets) as u32).min(10_000)
+    (mul_div_floor(total_debt(s) + s.in_redemption, BPS, assets) as u32).min(10_000)
 }
 
 /// base + slope1 * min(u, kink) / kink + slope2 * max(u - kink, 0) / (1 - kink)
@@ -122,6 +124,7 @@ mod test {
             cash: 200 * 10_000_000,
             reserves: 0,
             booked_collateral: 0,
+            in_redemption: 0,
             last_accrual: 0,
         };
         let after = accrued(&s, &r, SECONDS_PER_YEAR as u64);
@@ -138,6 +141,7 @@ mod test {
             cash: 0,
             reserves: 0,
             booked_collateral: 0,
+            in_redemption: 0,
             last_accrual: 5,
         };
         let after = accrued(&s, &model(), 100);

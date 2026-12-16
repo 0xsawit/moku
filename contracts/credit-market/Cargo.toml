@@ -28,3 +28,4 @@ soroban-sdk = { workspace = true, features = ["testutils"] }
 # Real oracle and registry, registered natively in the integration tests.
 guard-oracle = { path = "../guard-oracle" }
 issuer-registry = { path = "../issuer-registry" }
+redemption-queue = { path = "../redemption-queue" }

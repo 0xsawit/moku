@@ -360,6 +360,7 @@ dependencies = [
  "guard-oracle",
  "issuer-registry",
  "moku-types",
+ "redemption-queue",
  "soroban-sdk",
  "stellar-access",
  "stellar-macros",
@@ -1370,6 +1371,9 @@ dependencies = [
 name = "redemption-queue"
 version = "0.1.0"
 dependencies = [
+ "guard-oracle",
+ "issuer-registry",
+ "moku-types",
  "soroban-sdk",
  "stellar-access",
  "stellar-macros",
