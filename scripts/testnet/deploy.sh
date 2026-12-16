@@ -5,7 +5,7 @@
 #   1. keys (Friendbot)              5. oracle feeds: USDC median + tTBILL NAV
 #   2. tTBILL flags + SACs           6. issuer registers with a 5,000 tUSDC bond
 #   3. build + deploy contracts      7. authorize Moku contracts, liquidator and
-#   4. wire registry/queue -> market    borrowers; allowlist the liquidator
+#   4. wire registry <-> market/queue   borrowers; allowlist the liquidator
 #                                    8. bob supplies 10,000 tUSDC, prices pushed
 #
 # Order follows docs/testnet-setup.md. Writes deployments/testnet.json.
@@ -77,8 +77,10 @@ MARKET=$(deploy market credit_market --owner "$ADMIN" --collateral "$TBILL" --de
   --oracle "$ORACLE" --registry "$REGISTRY" --rate "$RATE")
 echo "oracle $ORACLE, registry $REGISTRY, queue $QUEUE, market $MARKET" >&2
 
-log "4. Wire registry and queue -> market"
+log "4. Wire registry <-> market and queue"
+# Only the admin wires which market and queue may draw the issuer bond.
 invoke moku-admin "$REGISTRY" set_market --asset "$TBILL" --market "$MARKET" >/dev/null
+invoke moku-admin "$REGISTRY" set_redemption_queue --asset "$TBILL" --queue "$QUEUE" >/dev/null
 invoke moku-admin "$QUEUE" set_market --market "$MARKET" --allowed true >/dev/null
 
 log "5. Oracle feeds"
