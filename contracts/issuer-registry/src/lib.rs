@@ -47,6 +47,22 @@ impl IssuerRegistry {
         MarketSet { asset, market }.publish(e);
     }
 
+    /// Which redemption queue serves this asset (and may draw its bond in
+    /// `force_settle`). Admin-only, like `set_market`: if the issuer could
+    /// pick the queue, it could name its own account and draw the bond to
+    /// itself. Works before and after `register_issuer`.
+    #[only_owner]
+    pub fn set_redemption_queue(e: &Env, asset: Address, queue: Address) {
+        storage::bump_instance(e);
+        storage::set_queue(e, &asset, &queue);
+        if storage::has_issuer(e, &asset) {
+            let mut info = storage::issuer(e, &asset);
+            info.redemption_queue = queue.clone();
+            storage::set_issuer(e, &asset, &info);
+        }
+        QueueSet { asset, queue }.publish(e);
+    }
+
     /// Kill switch: an inactive issuer fails `bond_ok`, which blocks new
     /// collateral and new borrows in the market.
     #[only_owner]
@@ -79,8 +95,9 @@ impl IssuerRegistry {
     /// Registers the issuer of `asset` and takes its first bond.
     ///
     /// `issuer` must be the SAC admin of `asset` (by default the classic
-    /// issuer account G...). `bond` tUSDC moves issuer -> registry and must
-    /// cover `params.min_bond`.
+    /// issuer account G...). `redemption_queue` must be the queue the Moku
+    /// admin wired with `set_redemption_queue`. `bond` tUSDC moves issuer ->
+    /// registry and must cover `params.min_bond`.
     pub fn register_issuer(
         e: &Env,
         issuer: Address,
@@ -98,6 +115,9 @@ impl IssuerRegistry {
         }
         if StellarAssetClient::new(e, &asset).admin() != issuer {
             return Err(RegistryError::NotAssetIssuer);
+        }
+        if storage::queue(e, &asset) != Some(redemption_queue.clone()) {
+            return Err(RegistryError::QueueNotApproved);
         }
         params::validate_ranges(&params)?;
         if bond < params.min_bond {
@@ -218,23 +238,14 @@ impl IssuerRegistry {
         .publish(e);
     }
 
-    /// Issuer points to a new redemption queue.
-    pub fn set_redemption_queue(e: &Env, asset: Address, queue: Address) {
-        storage::bump_instance(e);
-        let mut info = storage::issuer(e, &asset);
-        info.issuer.require_auth();
-        info.redemption_queue = queue.clone();
-        storage::set_issuer(e, &asset, &info);
-        QueueSet { asset, queue }.publish(e);
-    }
-
     // ------------------------------------------------------------ market / queue
 
     /// Pays `min(amount, bond)` tUSDC to `to` and returns what was paid.
     ///
     /// Only the asset's credit-market (after a clawback or a redemption
-    /// shortfall) or its redemption queue (`force_settle`) may draw, and the
-    /// caller contract must authorize the call.
+    /// shortfall) or its redemption queue (`force_settle`) may draw, both
+    /// wired by the Moku admin, and the caller contract must authorize the
+    /// call. The money always goes to the market, which repays the debt.
     pub fn draw_bond(
         e: &Env,
         caller: Address,
@@ -244,10 +255,15 @@ impl IssuerRegistry {
     ) -> Result<i128, RegistryError> {
         caller.require_auth();
         storage::bump_instance(e);
-        let info = storage::issuer(e, &asset);
-        let is_market = storage::market(e, &asset) == Some(caller.clone());
-        if !is_market && caller != info.redemption_queue {
+        storage::issuer(e, &asset); // must be registered
+        let market = storage::market(e, &asset);
+        let is_market = market == Some(caller.clone());
+        let is_queue = storage::queue(e, &asset) == Some(caller);
+        if !is_market && !is_queue {
             return Err(RegistryError::NotMarket);
+        }
+        if market != Some(to.clone()) {
+            return Err(RegistryError::RecipientNotMarket);
         }
         if amount < 0 {
             return Err(RegistryError::InvalidAmount);
@@ -299,6 +315,10 @@ impl IssuerRegistry {
 
     pub fn market(e: &Env, asset: Address) -> Option<Address> {
         storage::market(e, &asset)
+    }
+
+    pub fn redemption_queue(e: &Env, asset: Address) -> Option<Address> {
+        storage::queue(e, &asset)
     }
 
     /// True when the issuer is registered, active and its bond covers

@@ -22,6 +22,8 @@ pub enum DataKey {
     Liquidator(Address, Address),
     /// persistent: the credit-market allowed to draw the bond
     Market(Address),
+    /// persistent: the redemption queue allowed to draw the bond (admin-wired)
+    Queue(Address),
 }
 
 pub fn bump_instance(e: &Env) {
@@ -126,4 +128,14 @@ pub fn market(e: &Env, asset: &Address) -> Option<Address> {
 
 pub fn set_market(e: &Env, asset: &Address, market: &Address) {
     set_persistent(e, &DataKey::Market(asset.clone()), market);
+}
+
+// ---- redemption queue ----
+
+pub fn queue(e: &Env, asset: &Address) -> Option<Address> {
+    get_persistent(e, &DataKey::Queue(asset.clone()))
+}
+
+pub fn set_queue(e: &Env, asset: &Address, queue: &Address) {
+    set_persistent(e, &DataKey::Queue(asset.clone()), queue);
 }

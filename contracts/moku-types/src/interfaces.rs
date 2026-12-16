@@ -54,6 +54,10 @@ pub enum RegistryError {
     IssuerInactive = 8,
     ParamIncreaseNeedsAdmin = 9,
     InvalidAmount = 10,
+    /// `register_issuer` named a queue the Moku admin has not wired.
+    QueueNotApproved = 11,
+    /// `draw_bond` may only pay the asset's credit-market.
+    RecipientNotMarket = 12,
 }
 
 /// The part of issuer-registry that credit-market and redemption-queue call.
@@ -65,7 +69,8 @@ pub trait RegistryInterface {
     fn is_liquidator(env: Env, asset: Address, who: Address) -> bool;
     fn bond_ok(env: Env, asset: Address) -> bool;
     /// Pays `min(amount, bond)` tUSDC to `to`; returns what was paid.
-    /// `caller` must be the asset's market or redemption queue and must authorize.
+    /// `caller` must be the asset's market or redemption queue (both wired by
+    /// the Moku admin) and must authorize; `to` must be the market.
     fn draw_bond(env: Env, caller: Address, asset: Address, amount: i128, to: Address) -> i128;
 }
 

@@ -171,6 +171,7 @@ fn setup<'a>() -> T<'a> {
 
     // registry: market wiring, issuer registers with a 5_000 tUSDC bond
     registry.set_market(&tbill.address, &market.address);
+    registry.set_redemption_queue(&tbill.address, &queue.address);
     usdc.mint(&issuer, &(10_000 * UNIT));
     registry.register_issuer(
         &issuer,

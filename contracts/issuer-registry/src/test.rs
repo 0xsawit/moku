@@ -3,7 +3,7 @@ extern crate std;
 use super::*;
 use soroban_sdk::{
     Env, IntoVal, String, Symbol,
-    testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation},
+    testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
 };
 
@@ -51,6 +51,7 @@ fn setup<'a>() -> Setup<'a> {
     let id = env.register(IssuerRegistry, (&owner, &usdc));
     let registry = IssuerRegistryClient::new(&env, &id);
     let queue = Address::generate(&env);
+    registry.set_redemption_queue(&tbill, &queue); // admin wires the queue
 
     Setup {
         usdc: TokenClient::new(&env, &usdc),
@@ -221,38 +222,118 @@ fn bond_top_up_and_withdraw_keeps_minimum() {
 }
 
 #[test]
-fn only_market_or_queue_can_draw_bond() {
+fn only_market_or_queue_can_draw_bond_and_only_to_the_market() {
     let s = setup();
     register(&s, 5_000 * UNIT);
     let market = Address::generate(&s.env);
     let stranger = Address::generate(&s.env);
-    let to = Address::generate(&s.env);
 
     let res = s
         .registry
-        .try_draw_bond(&market, &s.tbill, &(100 * UNIT), &to);
+        .try_draw_bond(&market, &s.tbill, &(100 * UNIT), &market);
     assert_eq!(res, Err(Ok(RegistryError::NotMarket))); // market not wired yet
 
     s.registry.set_market(&s.tbill, &market);
     assert_eq!(
         s.registry
-            .draw_bond(&market, &s.tbill, &(1_000 * UNIT), &to),
+            .draw_bond(&market, &s.tbill, &(1_000 * UNIT), &market),
         1_000 * UNIT
     );
-    assert_eq!(s.usdc.balance(&to), 1_000 * UNIT);
+    assert_eq!(s.usdc.balance(&market), 1_000 * UNIT);
     assert!(!s.registry.bond_ok(&s.tbill)); // 4_000 < min 5_000
+
+    // the money only ever goes to the market
+    let res = s
+        .registry
+        .try_draw_bond(&market, &s.tbill, &UNIT, &stranger);
+    assert_eq!(res, Err(Ok(RegistryError::RecipientNotMarket)));
+    let res = s
+        .registry
+        .try_draw_bond(&s.queue, &s.tbill, &UNIT, &s.queue);
+    assert_eq!(res, Err(Ok(RegistryError::RecipientNotMarket)));
 
     // the queue may draw too, and a draw is capped at what is left
     assert_eq!(
         s.registry
-            .draw_bond(&s.queue, &s.tbill, &(9_000 * UNIT), &to),
+            .draw_bond(&s.queue, &s.tbill, &(9_000 * UNIT), &market),
         4_000 * UNIT
     );
     assert_eq!(s.registry.bond_balance(&s.tbill), 0);
-    assert_eq!(s.registry.draw_bond(&market, &s.tbill, &UNIT, &to), 0);
+    assert_eq!(s.registry.draw_bond(&market, &s.tbill, &UNIT, &market), 0);
 
-    let res = s.registry.try_draw_bond(&stranger, &s.tbill, &UNIT, &to);
+    let res = s
+        .registry
+        .try_draw_bond(&stranger, &s.tbill, &UNIT, &market);
     assert_eq!(res, Err(Ok(RegistryError::NotMarket)));
+}
+
+/// Audit 2026-12-16 (A1): the issuer used to be able to point the
+/// redemption queue at its own account and draw the whole bond to itself.
+#[test]
+fn issuer_cannot_redirect_the_queue_or_drain_the_bond() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    s.registry.set_market(&s.tbill, &Address::generate(&s.env));
+
+    // only the issuer signs from here on
+    s.env.set_auths(&[]);
+    s.env.mock_auths(&[MockAuth {
+        address: &s.issuer,
+        invoke: &MockAuthInvoke {
+            contract: &s.registry.address,
+            fn_name: "set_redemption_queue",
+            args: (&s.tbill, &s.issuer).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(
+        s.registry
+            .try_set_redemption_queue(&s.tbill, &s.issuer)
+            .is_err()
+    );
+    assert_eq!(s.registry.issuer_info(&s.tbill).redemption_queue, s.queue);
+
+    s.env.mock_auths(&[MockAuth {
+        address: &s.issuer,
+        invoke: &MockAuthInvoke {
+            contract: &s.registry.address,
+            fn_name: "draw_bond",
+            args: (&s.issuer, &s.tbill, 5_000 * UNIT, &s.issuer).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    let res = s
+        .registry
+        .try_draw_bond(&s.issuer, &s.tbill, &(5_000 * UNIT), &s.issuer);
+    assert_eq!(res, Err(Ok(RegistryError::NotMarket)));
+    assert_eq!(s.registry.bond_balance(&s.tbill), 5_000 * UNIT);
+}
+
+#[test]
+fn register_needs_the_admin_wired_queue() {
+    let s = setup();
+    let res = s.registry.try_register_issuer(
+        &s.issuer,
+        &s.tbill,
+        &String::from_str(&s.env, "Fund"),
+        &s.issuer, // its own account instead of the queue
+        &demo_params(),
+        &(5_000 * UNIT),
+    );
+    assert_eq!(res, Err(Ok(RegistryError::QueueNotApproved)));
+}
+
+#[test]
+fn admin_can_move_the_queue_after_registration() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let new_queue = Address::generate(&s.env);
+    s.registry.set_redemption_queue(&s.tbill, &new_queue);
+    assert_eq!(
+        s.registry.redemption_queue(&s.tbill),
+        Some(new_queue.clone())
+    );
+    assert_eq!(s.registry.issuer_info(&s.tbill).redemption_queue, new_queue);
 }
 
 #[test]
