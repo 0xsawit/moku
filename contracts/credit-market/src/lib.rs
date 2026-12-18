@@ -641,6 +641,9 @@ impl CreditMarket {
     /// claim id. If the position recovered (price up, debt repaid), the
     /// auction just closes and 0 is returned; that is allowed before the
     /// window ends too, so a healthy borrower isn't stuck `InAuction`.
+    /// Likewise when the bids took all the collateral: debt left over can't
+    /// be repaid from anything any more, so it is written off as bad debt
+    /// (suppliers absorb it) instead of accruing interest forever.
     pub fn expire_auction(e: &Env, borrower: Address) -> Result<u64, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
@@ -650,20 +653,31 @@ impl CreditMarket {
         guards::not_frozen(e, &cfg, &borrower, &pos)?;
 
         let debt = health::debt(&pos, &s);
-        let params = guards::risk_params(e, &cfg);
-        let price = match guards::price(e, &cfg) {
-            Ok(price) => price,
-            Err(_) if !ended => return Err(MarketError::AuctionNotEnded),
-            Err(err) => return Err(err),
+        let emptied = pos.collateral == 0;
+        let recovered = !emptied && {
+            let params = guards::risk_params(e, &cfg);
+            let price = match guards::price(e, &cfg) {
+                Ok(price) => price,
+                Err(_) if !ended => return Err(MarketError::AuctionNotEnded),
+                Err(err) => return Err(err),
+            };
+            health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt)
         };
-        let recovered = health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt);
-        if !ended && !recovered {
+        if !ended && !recovered && !emptied {
             return Err(MarketError::AuctionNotEnded);
         }
         storage::remove_auction(e, &borrower);
-        if recovered || pos.collateral == 0 {
-            // Nothing to redeem. (No collateral but debt left: the bids took
-            // it all; the debt stays and can be repaid.)
+        if recovered || emptied {
+            if debt > 0 && emptied {
+                s.total_debt_shares -= pos.debt_shares;
+                pos.debt_shares = 0;
+                storage::set_state(e, &s);
+                BadDebt {
+                    borrower: borrower.clone(),
+                    amount: debt,
+                }
+                .publish(e);
+            }
             pos.status = PositionStatus::Active;
             storage::set_position(e, &borrower, &pos);
             AuctionClosed {

@@ -737,6 +737,38 @@ fn bid_takes_at_most_all_collateral() {
 }
 
 #[test]
+fn debt_left_without_collateral_is_written_off() {
+    let t = setup();
+    // NAV crash to 0.30: 1000 tTBILL = 300 tUSDC against 700 debt
+    open_and_drop(&t, 700 * UNIT, 30 * ONE / 100);
+    let mut p = params();
+    p.close_factor_bps = 10_000;
+    t.registry.admin_set_risk_params(&t.tbill.address, &p);
+    t.market.start_auction(&t.liq, &t.borrower);
+    t.market.bid(&t.liq, &t.borrower, &(700 * UNIT)); // takes all 1000 tTBILL
+    let left = t.market.debt_of(&t.borrower);
+    assert!(left > 0);
+    let share_price = t.market.share_price();
+
+    // nothing left to sell: closes before the window ends, debt written off
+    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.total_debt(), 0);
+    assert!(t.market.share_price() < share_price); // suppliers absorb it
+    let pos = t.market.position(&t.borrower);
+    assert_eq!((pos.collateral, pos.status), (0, PositionStatus::Active));
+    assert_eq!(
+        t.market.try_start_auction(&t.liq, &t.borrower),
+        err(MarketError::PositionHealthy)
+    );
+
+    // and it no longer earns phantom interest
+    let share_price = t.market.share_price();
+    advance(&t, 30 * 86_400);
+    assert_eq!(t.market.share_price(), share_price);
+}
+
+#[test]
 fn frozen_or_unpriced_positions_are_not_auctioned() {
     let t = setup();
     open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
