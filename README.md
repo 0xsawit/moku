@@ -126,7 +126,7 @@ window runs while A waits for its bid.
 | --- | --- | --- | --- |
 | A | Approved liquidation | The issuer and both mock publishers publish 0.80 (HF < 1; while the US market is open, the issuer NAV alone would be dropped as an outlier, while it is closed the NAV alone counts, minus 2%). A keeper starts the Dutch auction. mallory, not on the issuer's allowlist, bids and is refused (`NotApprovedLiquidator`). After ~60 s (bonus ~2.5%) the approved liquidator repays 50% of the debt and takes tTBILL + bonus; HF is back above 1 | oracle, health factor, Dutch auction, allowlist |
 | B | No bidder, redemption fallback | Same drop, nobody bids. After the 120 s window `expire_auction` sends all collateral to the redemption queue and freezes the debt. The issuer settles at NAV minus 0.5%; the debt is repaid and carol gets the surplus | no stuck collateral, no bad debt from thin markets |
-| C | Freeze and clawback | The issuer freezes dave's position (his next borrow fails with `AccountFrozen`), claws back his 1,000 tTBILL from the market, anyone calls `reconcile`: the issuer bond repays the debt, the bond drops by that amount and `bond_ok` turns false until the issuer tops up | issuer powers respected, suppliers lose nothing |
+| C | Freeze and clawback | The issuer freezes dave's position (his next borrow fails with `AccountFrozen`), claws back his 1,000 tTBILL from the market and calls `reconcile` on him: the issuer bond repays the debt, the bond drops by that amount and `bond_ok` turns false until the issuer tops up | issuer powers respected, suppliers lose nothing |
 
 The demo resets its borrowers first and leaves the market ready for the next run
 (bond topped up, NAV back to 1.00), so the demo can run several times in a row.
@@ -134,18 +134,21 @@ The demo resets its borrowers first and leaves the market ready for the next run
 ## Known limitations
 
 - **Clawback attribution is freeze-first.** All collateral sits in one market balance, so
-  `reconcile` books a shortfall against a borrower the issuer has frozen. A clawback
-  without a freeze waits until the issuer freezes someone; with two frozen borrowers,
-  whoever calls `reconcile` first decides which one the shortfall belongs to. `reconcile`
-  repays the borrower's whole debt from the bond, even after a partial clawback.
+  the issuer calls `reconcile` on the frozen borrower whose tTBILL it took (only the issuer
+  may). A clawback without a freeze waits until the issuer freezes someone. The bond repays
+  the part of the debt the taken collateral backed (`debt * taken / collateral`); the rest
+  stays with the remaining collateral.
 - **The bond is finite.** It covers clawbacks and redemption shortfalls up to its size
   (5,000 tUSDC on testnet, against a 10,000 tUSDC borrow cap); beyond that suppliers
   absorb the bad debt. If the bond is empty, `force_settle` still redeems the collateral
-  and pays nothing.
+  and pays nothing. Debt an auction leaves with no collateral behind (a price gap) is
+  written off as bad debt for suppliers, not paid from the bond.
 - **The issuer is trusted for some things.** It publishes the NAV, which alone prices
-  tTBILL while the market is closed (or force-closed). It can still change the close
-  factor, the auction window (60 s minimum) and the borrow cap within the hard ranges.
-  Liquidations and bids only happen while the health factor is below 1.
+  tTBILL while the market is closed (or force-closed) and for redemptions, but only within
+  `max_deviation_bps` (2%) of the independent publishers' latest prices; only the Moku
+  admin can replace those publishers. The issuer may only move the close factor, auction
+  window (60 s to 1 day) and borrow cap in the safer direction; the other way needs the
+  Moku admin. Liquidations and bids only happen while the health factor is below 1.
 
 ## Commands
 
