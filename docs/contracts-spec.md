@@ -228,6 +228,8 @@ fn price(e, asset: Asset, timestamp: u64) -> Option<PriceData>;  // None (no his
    `Stale` (`now - ts > source.max_age_secs`).
 3. If market **closed** (`hours` set and outside window, or `force_closed`):
    take the latest NAV reading, require age <= 96 h (closed NAV max age, decided),
+   and (v0.7) within `max_deviation_bps` of the median of the other sources' latest
+   readings, fresh or stale (`NavDeviant` otherwise; skipped when none has reported);
    return `nav * (10_000 - closed_haircut_bps) / 10_000`. No quorum needed.
 4. If open: median of fresh readings; drop readings with
    `|p - median| * 10_000 / median > max_deviation_bps` (`Deviant`); recompute median
@@ -257,6 +259,8 @@ Cross-contract calls use `try_` client variants so one broken feed can't revert 
 | 6 | `TimestampInFuture` |
 | 7 | `TimestampNotIncreasing` |
 | 8 | `UnknownSource` |
+| 9 | `InvalidConfig` |
+| 10 | `NavDeviant` (v0.7) |
 
 ---
 
@@ -843,4 +847,5 @@ is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it wor
 |---|---|---|---|
 | oracle deviation check and median | `\|p - median\| * 10_000` and `(a + b) / 2` | overflow-free: a reading too far off to measure counts as `Deviant`; even median is `lo + (hi - lo) / 2` | one absurd price overflowed and failed the whole `safe_price`, stopping borrows and liquidations |
 | oracle `price_detail` | panicked on any `AssetNotSupported` | panics only when the asset itself is unknown; a missing quote asset shows as `error` | the monitor view promises not to fail for a supported asset |
+| oracle closed market and `nav()` | the NAV alone, any value | the NAV must stay within `max_deviation_bps` of the median of the other sources' latest readings, fresh or stale (`NavDeviant`, 10) | with `set_force_closed` or outside trading hours, and for redemption quotes, the issuer's NAV alone set the price |
 | oracle `set_publisher` | asset admin, any Push source | asset admin only for the NAV source; the other publishers need the owner | the issuer could replace the publishers that are there to check its NAV |

@@ -10,6 +10,7 @@ export const ORACLE_ERROR: Record<number, string> = {
 	3: "issuer NAV stale",
 	5: "invalid price",
 	9: "invalid config",
+	10: "issuer NAV too far from the publishers",
 }
 
 export type OracleState = "ok" | "closed" | "down" | "loading"

@@ -15,6 +15,9 @@ pub enum OracleError {
     TimestampNotIncreasing = 7,
     UnknownSource = 8,
     InvalidConfig = 9,
+    /// The NAV, used alone, is further than `max_deviation_bps` from the
+    /// other sources' latest prices.
+    NavDeviant = 10,
 }
 
 /// The part of guard-oracle that credit-market and redemption-queue call.

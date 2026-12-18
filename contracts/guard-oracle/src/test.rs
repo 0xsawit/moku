@@ -437,7 +437,8 @@ fn closed_market_uses_nav_with_haircut() {
     // Friday 19:00 UTC NAV, read on Saturday (44 h later: > 26 h, < 96 h)
     let friday = SAT - 20 * HOUR;
     t.env.ledger().with_mut(|l| l.timestamp = friday);
-    publish_tbill(&t, ONE, 2 * ONE, 2 * ONE, friday); // mocks are ignored while closed
+    // mocks are ignored while closed, as long as the NAV stays within 2% of them
+    publish_tbill(&t, ONE, 101 * ONE / 100, 101 * ONE / 100, friday);
     t.env.ledger().with_mut(|l| l.timestamp = SAT);
     set_usdc(&t, ONE, 100_000_000, 100_000_000);
 
@@ -448,6 +449,26 @@ fn closed_market_uses_nav_with_haircut() {
     assert_eq!(d.used, 1);
     assert!(!d.market_open);
     assert_eq!(status_of(&d, 1), SourceStatus::Used);
+    assert_eq!(status_of(&d, 2), SourceStatus::Ignored);
+}
+
+#[test]
+fn nav_alone_must_stay_near_the_other_publishers() {
+    let t = setup();
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    publish_tbill(&t, ONE, ONE, ONE, MON_OPEN - HOUR);
+    t.oracle.set_force_closed(&t.tbill, &true);
+    // the issuer pushes a NAV 10x higher; the publishers' last prices say 1.00
+    t.oracle
+        .publish(&t.issuer, &t.tbill, &1, &(10 * ONE), &MON_OPEN);
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::NavDeviant))
+    );
+    assert_eq!(t.oracle.try_nav(&t.tbill), Err(Ok(OracleError::NavDeviant)));
+    let d = t.oracle.price_detail(&t.tbill);
+    assert_eq!(d.error, OracleError::NavDeviant as u32);
+    assert_eq!(status_of(&d, 1), SourceStatus::Deviant);
 }
 
 #[test]
@@ -482,7 +503,13 @@ fn issuer_force_closes_market() {
 #[test]
 fn nav_is_raw_usd() {
     let t = setup();
-    publish_tbill(&t, 1_041 * ONE / 1_000, ONE, ONE, MON_OPEN - HOUR);
+    publish_tbill(
+        &t,
+        1_041 * ONE / 1_000,
+        1_040 * ONE / 1_000,
+        1_040 * ONE / 1_000,
+        MON_OPEN - HOUR,
+    );
     assert_eq!(t.oracle.nav(&t.tbill).price, 104_100_000_000_000);
 }
 

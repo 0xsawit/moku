@@ -51,6 +51,7 @@ const ORACLE: Record<number, string> = {
 	7: "A newer price is already published for this source.",
 	8: "Unknown price source.",
 	9: "Invalid oracle config.",
+	10: "The issuer NAV is too far from the other publishers' prices.",
 }
 
 const REGISTRY: Record<number, string> = {

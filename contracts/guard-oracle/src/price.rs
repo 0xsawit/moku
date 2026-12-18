@@ -1,7 +1,8 @@
 //! The `safe_price` algorithm.
 //!
 //! 1. Read every source, normalize, mark stale ones.
-//! 2. Market closed: the NAV alone (max 96 h old) minus the haircut.
+//! 2. Market closed: the NAV alone (max 96 h old) minus the haircut, as
+//!    long as it stays within `max_deviation_bps` of the other sources.
 //! 3. Market open: median of fresh readings, drop readings that deviate more
 //!    than `max_deviation_bps` from it, median again, require the quorum.
 //! 4. If the asset has a quote asset, divide by the quote's price.
@@ -55,11 +56,7 @@ pub fn evaluate(e: &Env, asset: &Asset) -> Evaluation {
 fn evaluate_usd(e: &Env, asset: &Asset, cfg: &AssetCfg) -> Evaluation {
     let now = e.ledger().timestamp();
     let market_open = hours::is_open(&cfg.hours, now);
-
-    let mut readings = Vec::new(e);
-    for src in cfg.sources.iter() {
-        readings.push_back(sources::read(e, asset, &src, now));
-    }
+    let mut readings = read_all(e, asset, cfg, now);
 
     let (result, used) = if market_open {
         aggregate_open(cfg, &mut readings)
@@ -72,6 +69,14 @@ fn evaluate_usd(e: &Env, asset: &Asset, cfg: &AssetCfg) -> Evaluation {
         market_open,
         used,
     }
+}
+
+fn read_all(e: &Env, asset: &Asset, cfg: &AssetCfg, now: u64) -> Vec<SourceReading> {
+    let mut readings = Vec::new(e);
+    for src in cfg.sources.iter() {
+        readings.push_back(sources::read(e, asset, &src, now));
+    }
+    readings
 }
 
 fn aggregate_open(
@@ -132,6 +137,7 @@ fn closed_nav(
     readings: &mut Vec<SourceReading>,
     now: u64,
 ) -> (Result<PriceData, OracleError>, u32) {
+    let reference = nav_reference(cfg, readings);
     let mut result = Err(OracleError::NavStale);
     let mut used = 0;
     for (i, src) in cfg.sources.iter().enumerate() {
@@ -147,6 +153,9 @@ fn closed_nav(
         let Some(nav) = r.price else { continue };
         if nav_stale(now, r.timestamp) {
             r.status = SourceStatus::Stale;
+        } else if reference.is_some_and(|m| deviates(nav, m, cfg.max_deviation_bps)) {
+            r.status = SourceStatus::Deviant;
+            result = Err(OracleError::NavDeviant);
         } else {
             r.status = SourceStatus::Used;
             used = 1;
@@ -161,20 +170,46 @@ fn closed_nav(
     (result, used)
 }
 
-/// Latest issuer NAV in USD, max 96 h old. Used for redemptions (at NAV,
-/// no haircut, no quote conversion).
+/// Latest issuer NAV in USD, max 96 h old and within `max_deviation_bps`
+/// of the other sources. Used for redemptions (at NAV, no haircut, no quote
+/// conversion).
 pub fn nav(e: &Env, asset: &Asset) -> Result<PriceData, OracleError> {
     let cfg = storage::try_cfg(e, asset).ok_or(OracleError::AssetNotSupported)?;
-    let src = cfg
+    let i = cfg
         .sources
         .iter()
-        .find(|s| s.is_nav())
+        .position(|s| s.is_nav())
         .ok_or(OracleError::NavStale)?;
-    let p = storage::pushed(e, asset, src.id).ok_or(OracleError::NavStale)?;
-    if nav_stale(e.ledger().timestamp(), p.timestamp) {
+    let now = e.ledger().timestamp();
+    let readings = read_all(e, asset, &cfg, now);
+    let r = readings.get_unchecked(i as u32);
+    let price = r.price.ok_or(OracleError::NavStale)?;
+    if nav_stale(now, r.timestamp) {
         return Err(OracleError::NavStale);
     }
-    Ok(p)
+    if nav_reference(&cfg, &readings).is_some_and(|m| deviates(price, m, cfg.max_deviation_bps)) {
+        return Err(OracleError::NavDeviant);
+    }
+    Ok(PriceData {
+        price,
+        timestamp: r.timestamp,
+    })
+}
+
+/// Median of the other sources' latest readings, fresh or stale; `None`
+/// when none has reported. A NAV that prices the asset alone (market
+/// closed, redemptions) must stay within `max_deviation_bps` of it, so the
+/// issuer can't move the price by itself.
+fn nav_reference(cfg: &AssetCfg, readings: &Vec<SourceReading>) -> Option<i128> {
+    let mut buf = [0i128; MAX_SOURCES as usize];
+    let mut n = 0;
+    for (src, r) in cfg.sources.iter().zip(readings.iter()) {
+        if let (false, Some(p)) = (src.is_nav(), r.price) {
+            buf[n] = p;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| median(&mut buf[..n]))
 }
 
 fn nav_stale(now: u64, timestamp: u64) -> bool {
