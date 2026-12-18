@@ -1,0 +1,45 @@
+.bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 24px 48px;
+	align-items: center;
+	justify-content: space-between;
+	padding: 20px 24px;
+}
+
+.pair {
+	display: flex;
+	gap: 14px;
+	align-items: center;
+}
+
+.pairIcon {
+	display: flex;
+}
+
+.pairName {
+	font-size: 28px;
+	line-height: 36px;
+	font-weight: 400;
+	letter-spacing: -0.6px;
+}
+
+.subtitle {
+	font-size: 13px;
+	color: var(--tx3);
+}
+
+.stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 20px 40px;
+}
+
+@media (max-width: 640px) {
+	.bar {
+		padding: 16px;
+	}
+	.stats {
+		gap: 16px 24px;
+	}
+}

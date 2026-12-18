@@ -144,6 +144,7 @@ cat >"$DEPLOYMENTS" <<JSON
   "market": "$MARKET",
   "ttbill": "$TBILL",
   "tusdc": "$TUSDC",
+  "usdc_issuer": "$USDC_ISSUER",
   "admin": "$ADMIN",
   "issuer": "$ISSUER",
   "publisher_a": "$PUB_A",

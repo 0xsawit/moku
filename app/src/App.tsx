@@ -1,66 +1,44 @@
-import { labPrefix } from "@stellar-scaffold/app-lib"
-import { NavLink, Outlet, Route, Routes } from "react-router-dom"
-import styles from "./App.module.css"
-import ConnectAccount from "./components/ConnectAccount"
-import Debug from "./pages/Debug"
-import Home from "./pages/Home"
+import { useEffect } from "react"
+import { Navigate, Route, Routes, useLocation } from "react-router-dom"
+import { AppLayout } from "./components/shell/AppLayout"
+import BorrowPage from "./pages/borrow/BorrowPage"
+import IssuerPage from "./pages/issuer/IssuerPage"
+import LandingPage from "./pages/landing/LandingPage"
+import LendPage from "./pages/lend/LendPage"
+import LiquidatePage from "./pages/liquidate/LiquidatePage"
+import OraclePage from "./pages/oracle/OraclePage"
+
+/** New page: start at the top, or at the #section the link names. */
+const useScrollOnNavigate = () => {
+	const { pathname, hash } = useLocation()
+	useEffect(() => {
+		if (!hash) {
+			window.scrollTo(0, 0)
+			return
+		}
+		// wait a frame so the section has rendered
+		const frame = requestAnimationFrame(() =>
+			document.getElementById(hash.slice(1))?.scrollIntoView(),
+		)
+		return () => cancelAnimationFrame(frame)
+	}, [pathname, hash])
+}
 
 function App() {
+	useScrollOnNavigate()
 	return (
 		<Routes>
+			<Route path="/" element={<LandingPage />} />
 			<Route element={<AppLayout />}>
-				<Route path="/" element={<Home />} />
-				<Route path="/debug" element={<Debug />} />
-				<Route path="/debug/:contractName" element={<Debug />} />
+				<Route path="/borrow" element={<BorrowPage />} />
+				<Route path="/lend" element={<LendPage />} />
+				<Route path="/issuer" element={<IssuerPage />} />
+				<Route path="/liquidate" element={<LiquidatePage />} />
+				<Route path="/oracle" element={<OraclePage />} />
 			</Route>
+			<Route path="*" element={<Navigate to="/" replace />} />
 		</Routes>
 	)
 }
-
-const AppLayout = () => (
-	<div className={styles.AppLayout}>
-		<header className={styles.header}>
-			<span className={styles.logo}>Scaffold</span>
-			<nav className={styles.headerNav}>
-				<NavLink
-					to="/debug"
-					className={({ isActive }) => (isActive ? styles.active : "")}
-				>
-					Contract Explorer
-				</NavLink>
-				<a href={labPrefix()} target="_blank" rel="noreferrer">
-					Transaction Explorer
-				</a>
-			</nav>
-			<ConnectAccount />
-		</header>
-
-		<main className={styles.main}>
-			<Outlet />
-		</main>
-
-		<footer className={styles.footer}>
-			<nav className={styles.footerNav}>
-				<a
-					href="https://github.com/stellar-scaffold/cli"
-					target="_blank"
-					rel="noreferrer"
-				>
-					GitHub
-				</a>
-				<a
-					href="https://www.youtube.com/watch?v=0syGaIn3ULk&list=PLmr3tp_7-7Gjj6gn5-bBn-QTMyaWzwOU5"
-					target="_blank"
-					rel="noreferrer"
-				>
-					Tutorial
-				</a>
-				<a href="https://scaffoldstellar.org" target="_blank" rel="noreferrer">
-					View docs
-				</a>
-			</nav>
-		</footer>
-	</div>
-)
 
 export default App

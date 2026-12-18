@@ -81,15 +81,6 @@ contracts:
       testnet:
         type: contract
         source: CAD5LWJ2XIZS6QDEBXO5M7AHL22PP7GVUPFSLQHIHT32P5ICPOYJHV4P
-  # tTBILL: classic asset with AUTH_REQUIRED | AUTH_REVOCABLE | CLAWBACK
-  ttbill:
-    networks:
-      testnet:
-        type: asset
-        source: TBILL:GBEDFFM4VNCLCIZRIMVI6VDCWRYFX35WF22WCC7DF2236GYSFMBNYXCS
-  # tUSDC: mock, self-minted
-  tusdc:
-    networks:
-      testnet:
-        type: asset
-        source: USDC:GDTBPNG7M5SIQT45JZ55HWQMB3WGCDORW3XWIKA7ZJV7XEYEGKRLK3YG
+  # tTBILL and tUSDC are classic assets. `stellar scaffold build` doesn't
+  # support `type: asset` yet (it stops the testnet client build), so their SAC
+  # IDs live in deployments/testnet.json and the app reads them from there.

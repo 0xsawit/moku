@@ -1,0 +1,35 @@
+.card {
+	padding: 18px 20px;
+	display: grid;
+	grid-template-columns: minmax(220px, 1.2fr) minmax(220px, 1fr) auto;
+	gap: 20px;
+	align-items: center;
+	border-color: rgba(227, 169, 43, 0.35);
+}
+
+.text {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.title {
+	font-weight: 500;
+}
+
+.actions {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+	.card {
+		grid-template-columns: 1fr;
+	}
+
+	.actions {
+		justify-content: flex-start;
+	}
+}

@@ -1,0 +1,104 @@
+.header {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	align-items: center;
+	justify-content: space-between;
+	padding: 10px 12px 10px 20px;
+	border-radius: 16px;
+}
+
+.left {
+	display: flex;
+	align-items: center;
+	gap: 20px;
+	flex-wrap: wrap;
+}
+
+.logo {
+	display: flex;
+}
+
+.nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 36px;
+	padding: 0 12px;
+	border-radius: 8px;
+	color: var(--tx2);
+	text-decoration: none;
+	font-weight: 500;
+	font-size: 14px;
+}
+
+.tab:hover {
+	color: var(--tx);
+}
+
+.tabIcon {
+	display: flex;
+}
+
+.active {
+	background: rgba(var(--ov), 0.07);
+	color: var(--tx);
+}
+
+.active .tabIcon {
+	color: var(--goldt);
+}
+
+.right {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+.wallet {
+	gap: 10px;
+}
+
+.avatar {
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: linear-gradient(135deg, #e3a92b, #1e3c82);
+}
+
+@media (max-width: 640px) {
+	.header {
+		padding: 10px 12px;
+	}
+	.nav {
+		order: 3;
+		width: 100%;
+		overflow-x: auto;
+		flex-wrap: nowrap;
+	}
+	.tab {
+		padding: 0 10px;
+	}
+}
+
+/* phones: all five tabs fit on one row without scrolling */
+@media (max-width: 520px) {
+	.nav {
+		justify-content: space-between;
+		gap: 0;
+	}
+	.tab {
+		padding: 0 8px;
+		font-size: 13px;
+	}
+	.tabIcon {
+		display: none;
+	}
+}
