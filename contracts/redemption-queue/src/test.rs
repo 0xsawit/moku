@@ -287,6 +287,22 @@ fn force_settle_uses_the_enqueue_nav_when_the_issuer_goes_dark() {
 }
 
 #[test]
+fn issuer_cannot_block_force_settle_through_the_sac() {
+    let t = setup();
+    let frozen = enqueue(&t, 1_000 * UNIT);
+    let clawed = enqueue(&t, 1_000 * UNIT);
+    t.tbill.set_authorized(&t.queue.address, &false);
+    advance(&t, 300);
+    assert_eq!(t.queue.force_settle(&frozen), 995 * UNIT);
+    assert_eq!(t.market.settled(&frozen), Some(995 * UNIT));
+
+    t.tbill.set_authorized(&t.queue.address, &true);
+    t.tbill.clawback(&t.queue.address, &(2_000 * UNIT));
+    assert_eq!(t.queue.force_settle(&clawed), 995 * UNIT);
+    assert_eq!(t.market.settled(&clawed), Some(995 * UNIT));
+}
+
+#[test]
 fn force_settle_pays_at_most_the_bond() {
     let t = setup();
     // 10_000 tTBILL at NAV 1.00 quotes 9_950, the bond only holds 5_000
