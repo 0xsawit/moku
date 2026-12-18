@@ -1,8 +1,3 @@
-//! Configuration and read-out types (docs/contracts-spec.md section 2).
-//!
-//! Soroban enums can only carry tuple variants, so each source kind has its
-//! own small struct (`SourceKind::Push(PushSource { .. })`).
-
 use moku_types::Asset;
 use soroban_sdk::{Address, BytesN, String, Vec, contracttype};
 
@@ -47,6 +42,7 @@ pub struct PushSource {
     pub is_nav: bool,
 }
 
+/// Soroban enums only carry tuple variants, hence one struct per kind.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SourceKind {
@@ -61,9 +57,15 @@ pub enum SourceKind {
 pub struct SourceCfg {
     pub id: u32,
     pub kind: SourceKind,
-    /// Per-source staleness limit (decided 2026-12-15): testnet heartbeats
-    /// differ a lot (Reflector 5 min, RedStone / Chainlink hours).
+    /// Per source, since heartbeats differ a lot (Reflector 5 min,
+    /// RedStone / Chainlink hours).
     pub max_age_secs: u64,
+}
+
+impl SourceCfg {
+    pub fn is_nav(&self) -> bool {
+        matches!(self.kind, SourceKind::Push(ref p) if p.is_nav)
+    }
 }
 
 /// Trading window of an asset, in UTC.
@@ -80,8 +82,8 @@ pub struct MarketHours {
     pub force_closed: bool,
 }
 
-/// When the asset trades. (An enum rather than `Option<MarketHours>`:
-/// soroban-sdk 28 can't convert `Option<custom type>` struct fields in tests.)
+/// An enum rather than `Option<MarketHours>`: soroban-sdk 28 can't convert
+/// `Option<custom type>` struct fields in tests.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Hours {

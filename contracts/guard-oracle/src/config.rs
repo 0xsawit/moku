@@ -1,8 +1,6 @@
-//! Config validation for `set_asset` and `set_market_hours`.
-
 use moku_types::{Asset, BPS_U32, OracleError};
 
-use crate::types::{AssetCfg, Hours, MarketHours, Quote, SourceKind};
+use crate::types::{AssetCfg, Hours, MarketHours, PushSource, Quote, SourceKind};
 
 /// Upper bound on sources per asset; keeps the median a small stack sort.
 pub const MAX_SOURCES: u32 = 8;
@@ -32,9 +30,7 @@ pub fn validate_asset(asset: &Asset, cfg: &AssetCfg) -> Result<(), OracleError> 
                 return Err(OracleError::InvalidConfig);
             }
         }
-        if let SourceKind::Push(p) = &src.kind
-            && p.is_nav
-        {
+        if src.is_nav() {
             nav_sources += 1;
         }
     }
@@ -52,4 +48,15 @@ pub fn validate_hours(h: &MarketHours) -> Result<(), OracleError> {
         return Err(OracleError::InvalidConfig);
     }
     Ok(())
+}
+
+/// Index and settings of the Push source `source_id`.
+pub fn push_source(cfg: &AssetCfg, source_id: u32) -> Option<(u32, PushSource)> {
+    cfg.sources
+        .iter()
+        .enumerate()
+        .find_map(|(i, s)| match s.kind {
+            SourceKind::Push(p) if s.id == source_id => Some((i as u32, p)),
+            _ => None,
+        })
 }

@@ -1,4 +1,4 @@
-//! The `safe_price` algorithm (docs/contracts-spec.md section 2).
+//! The `safe_price` algorithm.
 //!
 //! 1. Read every source, normalize, mark stale ones.
 //! 2. Market closed: the NAV alone (max 96 h old) minus the haircut.
@@ -15,7 +15,7 @@ use crate::config::MAX_SOURCES;
 use crate::hours;
 use crate::sources;
 use crate::storage;
-use crate::types::{AssetCfg, Quote, SourceKind, SourceReading, SourceStatus};
+use crate::types::{AssetCfg, Quote, SourceReading, SourceStatus};
 
 pub struct Evaluation {
     pub result: Result<PriceData, OracleError>,
@@ -137,8 +137,7 @@ fn closed_nav(
     for (i, src) in cfg.sources.iter().enumerate() {
         let i = i as u32;
         let mut r = readings.get_unchecked(i);
-        let is_nav = matches!(src.kind, SourceKind::Push(ref p) if p.is_nav);
-        if !is_nav {
+        if !src.is_nav() {
             if r.status == SourceStatus::Used {
                 r.status = SourceStatus::Ignored;
                 readings.set(i, r);
@@ -146,7 +145,7 @@ fn closed_nav(
             continue;
         }
         let Some(nav) = r.price else { continue };
-        if sources::age(now, r.timestamp) > CLOSED_NAV_MAX_AGE_SECS {
+        if nav_stale(now, r.timestamp) {
             r.status = SourceStatus::Stale;
         } else {
             r.status = SourceStatus::Used;
@@ -169,13 +168,17 @@ pub fn nav(e: &Env, asset: &Asset) -> Result<PriceData, OracleError> {
     let src = cfg
         .sources
         .iter()
-        .find(|s| matches!(s.kind, SourceKind::Push(ref p) if p.is_nav))
+        .find(|s| s.is_nav())
         .ok_or(OracleError::NavStale)?;
     let p = storage::pushed(e, asset, src.id).ok_or(OracleError::NavStale)?;
-    if sources::age(e.ledger().timestamp(), p.timestamp) > CLOSED_NAV_MAX_AGE_SECS {
+    if nav_stale(e.ledger().timestamp(), p.timestamp) {
         return Err(OracleError::NavStale);
     }
     Ok(p)
+}
+
+fn nav_stale(now: u64, timestamp: u64) -> bool {
+    sources::age(now, timestamp) > CLOSED_NAV_MAX_AGE_SECS
 }
 
 /// Median of a small slice (sorted in place). Even length: mean of the two

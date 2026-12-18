@@ -57,8 +57,6 @@ impl RedemptionQueue {
         );
     }
 
-    // ------------------------------------------------------------ admin
-
     /// Which credit-markets may open claims.
     #[only_owner]
     pub fn set_market(e: &Env, market: Address, allowed: bool) {
@@ -66,8 +64,6 @@ impl RedemptionQueue {
         storage::set_allowed_market(e, &market, allowed);
         MarketAllowed { market, allowed }.publish(e);
     }
-
-    // ------------------------------------------------------------ market
 
     /// Opens a claim for `amount` tTBILL that `market` has already sent to
     /// this contract. Returns the claim id (ids start at 1).
@@ -116,18 +112,12 @@ impl RedemptionQueue {
         Ok(id)
     }
 
-    // ------------------------------------------------------------ issuer / anyone
-
     /// tUSDC the issuer would pay for this claim now:
     /// `amount * NAV * (10_000 - redemption_fee_bps) / 10_000`.
     pub fn quote(e: &Env, claim_id: u64) -> Result<i128, QueueError> {
         let c = Self::load(e, claim_id)?;
-        let cfg = storage::config(e);
-        let nav = Self::fresh_nav(e, &cfg, &c.asset).ok_or(QueueError::NavUnavailable)?;
-        let fee = RegistryClient::new(e, &cfg.registry)
-            .risk_params(&c.asset)
-            .redemption_fee_bps;
-        Ok(quote_at(c.amount, nav, fee))
+        let (_, quote) = Self::quote_now(e, &storage::config(e), &c)?;
+        Ok(quote)
     }
 
     /// The issuer buys the collateral back: pays the quote in tUSDC to the
@@ -136,16 +126,12 @@ impl RedemptionQueue {
         storage::bump_instance(e);
         let mut c = Self::load_pending(e, claim_id)?;
         let cfg = storage::config(e);
-        let registry = RegistryClient::new(e, &cfg.registry);
-        let issuer = registry.issuer_info(&c.asset).issuer;
+        let issuer = RegistryClient::new(e, &cfg.registry)
+            .issuer_info(&c.asset)
+            .issuer;
         issuer.require_auth();
 
-        let nav = Self::fresh_nav(e, &cfg, &c.asset).ok_or(QueueError::NavUnavailable)?;
-        let paid = quote_at(
-            c.amount,
-            nav,
-            registry.risk_params(&c.asset).redemption_fee_bps,
-        );
+        let (nav, paid) = Self::quote_now(e, &cfg, &c)?;
 
         if paid > 0 {
             TokenClient::new(e, &cfg.pay_token).transfer(&issuer, &c.market, &paid);
@@ -185,8 +171,6 @@ impl RedemptionQueue {
         Ok(paid)
     }
 
-    // ------------------------------------------------------------ views
-
     pub fn claim(e: &Env, claim_id: u64) -> Result<Claim, QueueError> {
         Self::load(e, claim_id)
     }
@@ -205,15 +189,9 @@ impl RedemptionQueue {
     }
 }
 
-// ---------------------------------------------------------------- internal helpers
-
 impl RedemptionQueue {
     fn load(e: &Env, claim_id: u64) -> Result<Claim, QueueError> {
-        if storage::has_claim(e, claim_id) {
-            Ok(storage::claim(e, claim_id))
-        } else {
-            Err(QueueError::UnknownClaim)
-        }
+        storage::claim(e, claim_id).ok_or(QueueError::UnknownClaim)
     }
 
     fn load_pending(e: &Env, claim_id: u64) -> Result<Claim, QueueError> {
@@ -230,6 +208,15 @@ impl RedemptionQueue {
             Ok(Ok(p)) if p.price > 0 => Some(p.price),
             _ => None,
         }
+    }
+
+    /// (NAV, tUSDC the issuer owes for the claim right now).
+    fn quote_now(e: &Env, cfg: &QueueConfig, c: &Claim) -> Result<(i128, i128), QueueError> {
+        let nav = Self::fresh_nav(e, cfg, &c.asset).ok_or(QueueError::NavUnavailable)?;
+        let fee = RegistryClient::new(e, &cfg.registry)
+            .risk_params(&c.asset)
+            .redemption_fee_bps;
+        Ok((nav, quote_at(c.amount, nav, fee)))
     }
 
     /// Burns the claim's tTBILL held by the queue (= redeemed with the issuer).
@@ -262,7 +249,6 @@ impl RedemptionQueue {
     }
 }
 
-/// Exposes get_owner, transfer_ownership, accept_ownership, renounce_ownership.
 #[contractimpl(contracttrait)]
 impl Ownable for RedemptionQueue {}
 

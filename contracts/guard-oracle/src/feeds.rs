@@ -1,15 +1,11 @@
-//! Clients for the external testnet feeds (verified in docs/testnet-setup.md).
-//!
-//! Only the functions we call are declared. Struct and field names must match
-//! the feed contracts exactly, because Soroban encodes them by name.
+//! Clients for the external feeds. Struct and field names must match the feed
+//! contracts exactly, because Soroban encodes them by name.
 
 use moku_types::{Asset, PriceData};
 use soroban_sdk::{BytesN, Env, I256, String, U256, contractclient, contracterror, contracttype};
 
 use crate::sources::{Raw, rescale};
 use crate::types::{ChainlinkSource, RedStoneSource, Sep40Source};
-
-// ---------------------------------------------------------------- SEP-40 (Reflector)
 
 #[contractclient(name = "Sep40Client")]
 #[allow(dead_code)] // only the generated client is used
@@ -28,9 +24,6 @@ pub fn read_sep40(e: &Env, src: &Sep40Source) -> Raw {
     }
 }
 
-// ---------------------------------------------------------------- RedStone
-
-/// RedStone adapters report 8 decimals.
 const REDSTONE_DECIMALS: u32 = 8;
 
 #[contracttype]
@@ -66,8 +59,6 @@ pub fn read_redstone(e: &Env, src: &RedStoneSource) -> Raw {
         None => Raw::Failed,
     }
 }
-
-// ---------------------------------------------------------------- Chainlink
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

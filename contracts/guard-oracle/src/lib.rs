@@ -36,8 +36,6 @@ impl GuardOracle {
         ownable::set_owner(e, &owner);
     }
 
-    // ------------------------------------------------------------ admin
-
     /// Adds or replaces an asset. `asset_admin` (the issuer) may later change
     /// its market hours and push publishers.
     #[only_owner]
@@ -75,8 +73,6 @@ impl GuardOracle {
         AssetRemoved { asset }.publish(e);
     }
 
-    // ------------------------------------------------------------ asset admin (issuer)
-
     pub fn set_market_hours(e: &Env, asset: Asset, hours: MarketHours) {
         storage::bump_instance(e);
         storage::asset_admin(e, &asset).require_auth();
@@ -84,7 +80,7 @@ impl GuardOracle {
             panic_with_error!(e, err);
         }
         let mut cfg = storage::cfg(e, &asset);
-        if !Self::has_nav(&cfg) {
+        if !cfg.sources.iter().any(|s| s.is_nav()) {
             panic_with_error!(e, OracleError::InvalidConfig);
         }
         cfg.hours = Hours::Window(hours.clone());
@@ -112,21 +108,13 @@ impl GuardOracle {
         storage::bump_instance(e);
         storage::asset_admin(e, &asset).require_auth();
         let mut cfg = storage::cfg(e, &asset);
-        let mut found = false;
-        for i in 0..cfg.sources.len() {
-            let mut src = cfg.sources.get_unchecked(i);
-            if src.id == source_id
-                && let SourceKind::Push(mut push) = src.kind
-            {
-                push.publisher = publisher.clone();
-                src.kind = SourceKind::Push(push);
-                cfg.sources.set(i, src);
-                found = true;
-            }
-        }
-        if !found {
+        let Some((i, mut push)) = config::push_source(&cfg, source_id) else {
             panic_with_error!(e, OracleError::UnknownSource);
-        }
+        };
+        push.publisher = publisher.clone();
+        let mut src = cfg.sources.get_unchecked(i);
+        src.kind = SourceKind::Push(push);
+        cfg.sources.set(i, src);
         storage::set_cfg(e, &asset, &cfg);
         PublisherSet {
             asset,
@@ -135,8 +123,6 @@ impl GuardOracle {
         }
         .publish(e);
     }
-
-    // ------------------------------------------------------------ publishers
 
     /// Pushes a price (14 decimals, USD) for a Push source. The issuer NAV is
     /// just `publish` on the source flagged `is_nav`.
@@ -152,14 +138,7 @@ impl GuardOracle {
         storage::bump_instance(e);
         let cfg = storage::try_cfg(e, &asset).ok_or(OracleError::AssetNotSupported)?;
 
-        let src = cfg
-            .sources
-            .iter()
-            .find(|s| s.id == source_id)
-            .ok_or(OracleError::UnknownSource)?;
-        let SourceKind::Push(push) = src.kind else {
-            return Err(OracleError::UnknownSource);
-        };
+        let (_, push) = config::push_source(&cfg, source_id).ok_or(OracleError::UnknownSource)?;
         if push.publisher != publisher {
             return Err(OracleError::NotPublisher);
         }
@@ -185,8 +164,6 @@ impl GuardOracle {
         .publish(e);
         Ok(())
     }
-
-    // ------------------------------------------------------------ reads used by Moku
 
     /// Manipulation-resistant price (14 dp), or an error. credit-market calls
     /// this for tTBILL and gets the price in USDC (`Quote::Asset`).
@@ -220,8 +197,6 @@ impl GuardOracle {
         }
     }
 
-    // ------------------------------------------------------------ SEP-40 surface
-
     /// SEP-40: prices are in USD (tTBILL is the exception: quoted in USDC,
     /// see `asset_cfg(..).quote`).
     pub fn base(e: &Env) -> Asset {
@@ -247,8 +222,6 @@ impl GuardOracle {
         None
     }
 
-    // ------------------------------------------------------------ views
-
     pub fn is_market_open(e: &Env, asset: Asset) -> bool {
         hours::is_open(&storage::cfg(e, &asset).hours, e.ledger().timestamp())
     }
@@ -272,15 +245,6 @@ impl GuardOracle {
     }
 }
 
-impl GuardOracle {
-    fn has_nav(cfg: &AssetCfg) -> bool {
-        cfg.sources
-            .iter()
-            .any(|s| matches!(s.kind, SourceKind::Push(ref p) if p.is_nav))
-    }
-}
-
-/// Exposes get_owner, transfer_ownership, accept_ownership, renounce_ownership.
 #[contractimpl(contracttrait)]
 impl Ownable for GuardOracle {}
 

@@ -1,5 +1,3 @@
-//! Market hours: is the underlying market (e.g. US T-bills) trading now?
-
 use crate::types::{Hours, MarketHours};
 
 const SECS_PER_DAY: u64 = 86_400;

@@ -1,12 +1,9 @@
-//! Market types (docs/contracts-spec.md section 4).
-
 use soroban_sdk::{Address, contracttype};
 
 #[contracttype]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum PositionStatus {
     Active,
-    /// Auction running (liquidation PR).
     InAuction,
     /// Collateral sent to the redemption queue, waiting for the issuer.
     InRedemption,
@@ -72,8 +69,8 @@ pub struct Redemption {
     pub debt: i128,
 }
 
-/// Kinked utilization curve (values decided 2026-12-15):
-/// 1% at 0%, 7% at the 80% kink, 60% at 100%, 10% of interest to reserves.
+/// Kinked utilization curve, e.g. 1% at 0%, 7% at the 80% kink, 60% at
+/// 100%, 10% of interest to reserves.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RateModel {

@@ -1,5 +1,4 @@
-//! Position math (docs/contracts-spec.md section 4, "Formulas").
-//! Rounding is always against the borrower.
+//! Position math. Rounding is always against the borrower.
 
 use moku_types::{
     BPS, HF_SCALE, INDEX_SCALE, PRICE_SCALE,
@@ -30,6 +29,11 @@ pub fn health_factor(value: i128, liq_threshold_bps: u32, debt: i128) -> i128 {
     }
     let weighted = mul_div_floor(value, liq_threshold_bps as i128, BPS);
     mul_div_floor(weighted, HF_SCALE, debt)
+}
+
+/// Health factor >= 1 at `price`; always true without debt.
+pub fn is_healthy(collateral: i128, price: i128, liq_threshold_bps: u32, debt: i128) -> bool {
+    health_factor(collateral_value(collateral, price), liq_threshold_bps, debt) >= HF_SCALE
 }
 
 /// tTBILL price (14 dp) at which the health factor reaches 1; 0 without debt.

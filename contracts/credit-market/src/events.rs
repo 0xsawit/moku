@@ -1,5 +1,3 @@
-//! Events. Topic 0 is the snake_case struct name.
-
 use soroban_sdk::{Address, contractevent};
 
 #[contractevent]
@@ -77,7 +75,6 @@ pub struct Accrued {
 pub struct AuctionStarted {
     #[topic]
     pub borrower: Address,
-    /// Whoever triggered it (anyone may; usually a keeper).
     #[topic]
     pub keeper: Address,
     pub debt: i128,

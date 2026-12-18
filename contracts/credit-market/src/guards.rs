@@ -1,12 +1,10 @@
-//! Checks shared by the state-changing functions (spec section 4, "Guards").
-//!
 //! Circuit breaker: a borrower is frozen when the issuer set the per-position
 //! flag, or deauthorized the borrower's own account on the tTBILL SAC. If the
 //! issuer deauthorizes the **market** address itself, all tTBILL inside is
 //! locked (the SAC refuses to send it), so collateral moves stop with
 //! `MarketFrozen`. Repay is never blocked.
 
-use moku_types::{Asset, OracleClient, RegistryClient, RiskParams};
+use moku_types::{Asset, IssuerInfo, OracleClient, RegistryClient, RiskParams};
 use soroban_sdk::{Address, Env, token::StellarAssetClient};
 
 use crate::errors::MarketError;
@@ -20,27 +18,21 @@ pub fn is_authorized(e: &Env, token: &Address, who: &Address) -> bool {
     )
 }
 
-/// The market address must be authorized on tTBILL, otherwise the SAC
-/// refuses every transfer in or out (error #11).
-pub fn market_not_frozen(e: &Env, cfg: &Config) -> Result<(), MarketError> {
-    if is_authorized(e, &cfg.collateral, &e.current_contract_address()) {
-        Ok(())
-    } else {
-        Err(MarketError::MarketFrozen)
-    }
+pub fn is_frozen(e: &Env, cfg: &Config, who: &Address, p: &Position) -> bool {
+    p.frozen || !is_authorized(e, &cfg.collateral, who)
 }
 
-pub fn account_not_frozen(
-    e: &Env,
-    cfg: &Config,
-    who: &Address,
-    p: &Position,
-) -> Result<(), MarketError> {
-    if p.frozen || !is_authorized(e, &cfg.collateral, who) {
-        Err(MarketError::AccountFrozen)
-    } else {
-        Ok(())
+/// Clear Moku errors instead of the SAC's generic #11: the market address
+/// must be authorized on tTBILL (otherwise every transfer in or out fails),
+/// and so must the borrower.
+pub fn not_frozen(e: &Env, cfg: &Config, who: &Address, p: &Position) -> Result<(), MarketError> {
+    if !is_authorized(e, &cfg.collateral, &e.current_contract_address()) {
+        return Err(MarketError::MarketFrozen);
     }
+    if is_frozen(e, cfg, who, p) {
+        return Err(MarketError::AccountFrozen);
+    }
+    Ok(())
 }
 
 pub fn active(p: &Position) -> Result<(), MarketError> {
@@ -63,6 +55,10 @@ pub fn bond_ok(e: &Env, cfg: &Config) -> Result<(), MarketError> {
 
 pub fn risk_params(e: &Env, cfg: &Config) -> RiskParams {
     RegistryClient::new(e, &cfg.registry).risk_params(&cfg.collateral)
+}
+
+pub fn issuer_info(e: &Env, cfg: &Config) -> IssuerInfo {
+    RegistryClient::new(e, &cfg.registry).issuer_info(&cfg.collateral)
 }
 
 /// tTBILL price in USDC (14 dp) from guard-oracle, or `OracleUnavailable`.

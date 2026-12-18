@@ -1,5 +1,3 @@
-//! Queue types (docs/contracts-spec.md section 5).
-
 use soroban_sdk::{Address, contracttype};
 
 #[contracttype]
