@@ -302,7 +302,7 @@ fn __constructor(e, owner: Address, bond_token: Address);
 
 // --- admin ---
 fn set_market(e, asset: Address, market: Address);          // only_owner
-fn set_redemption_queue(e, asset: Address, queue: Address); // only_owner (v0.6), also before registration
+fn set_redemption_queue(e, asset: Address, queue: Address) -> Result<(), RegistryError>; // only_owner (v0.6), also before registration; QueuePending while the old queue has pending claims (v0.7)
 fn set_active(e, asset: Address, active: bool);             // only_owner (kill switch)
 
 // --- issuer ---
@@ -373,6 +373,7 @@ otherwise; the other way goes through `admin_set_risk_params`, only_owner):
 | 10 | `InvalidAmount` |
 | 11 | `QueueNotApproved` (v0.6) |
 | 12 | `RecipientNotMarket` (v0.6) |
+| 13 | `QueuePending` (v0.7) |
 
 ---
 
@@ -638,6 +639,7 @@ when fully covered. If bond can't cover: remaining debt becomes bad debt
 | 20 | `BorrowerNotFrozen` (reconcile option A) |
 | 21 | `NotQueue` |
 | 22 | `UnknownClaim` |
+| 25 | `ClaimIdTaken` (v0.7) |
 
 ---
 
@@ -856,3 +858,4 @@ is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it wor
 | market `reconcile` | the bond repaid the borrower's whole debt, however little was taken | clears `debt * taken / collateral` (shares rounded down); the rest of the debt stays with the remaining collateral | a 1-stroop clawback wiped the whole debt, and with a short bond suppliers absorbed bad debt while the borrower kept nearly all the collateral |
 | market `reconcile` caller | anyone | the issuer (`require_auth`) | with two frozen borrowers, any caller chose which one absorbed a clawback; the issuer already has to freeze someone before `reconcile` works, so it gives nothing up |
 | market `expire_auction` with no collateral left | closed the auction and left the debt (it "can be repaid") | also before `end`: writes the debt off as bad debt (`BadDebt`), suppliers absorb it; no bond draw (a price gap is not the issuer's fault) | the leftover debt kept accruing interest and counting in `total_assets`, so `share_price` overstated what suppliers own and early withdrawers were paid out of later ones |
+| registry `set_redemption_queue`; market `expire_auction` | the queue could move while it had pending claims | refused with `QueuePending` (13) while the current queue reports pending claims for the asset (an address that can't answer counts as idle); the market also refuses a claim id it already holds a record for (`ClaimIdTaken`, 25) | the market keys redemptions by claim id and every queue counts from 1, so the new queue's claim overwrote the old one's record: that claim could never settle and its debt stayed in `in_redemption` |

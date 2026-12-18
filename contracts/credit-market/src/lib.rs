@@ -700,6 +700,11 @@ impl CreditMarket {
         // the market is the calling contract, so its auth for enqueue is implicit
         let claim_id =
             QueueClient::new(e, &queue).enqueue(&market, &borrower, &cfg.collateral, &collateral);
+        // Never overwrite another claim's record: that claim could then never
+        // settle and its debt would stay in `in_redemption` for good.
+        if storage::redemption(e, claim_id).is_some() {
+            return Err(MarketError::ClaimIdTaken);
+        }
 
         storage::set_redemption(
             e,

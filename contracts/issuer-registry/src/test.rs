@@ -2,12 +2,29 @@ extern crate std;
 
 use super::*;
 use soroban_sdk::{
-    Env, IntoVal, String, Symbol,
+    Env, IntoVal, String, Symbol, Vec, contract, contractimpl, symbol_short,
     testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
 };
 
 const UNIT: i128 = 10_000_000; // 1 token, 7 decimals
+
+/// Stands in for redemption-queue's `pending` view.
+#[contract]
+pub struct MockQueue;
+
+#[contractimpl]
+impl MockQueue {
+    pub fn set_pending(e: Env, ids: Vec<u64>) {
+        e.storage().instance().set(&symbol_short!("p"), &ids);
+    }
+    pub fn pending(e: Env, _asset: Address) -> Vec<u64> {
+        e.storage()
+            .instance()
+            .get(&symbol_short!("p"))
+            .unwrap_or_else(|| Vec::new(&e))
+    }
+}
 
 fn demo_params() -> RiskParams {
     RiskParams {
@@ -404,6 +421,28 @@ fn admin_can_move_the_queue_after_registration() {
         Some(new_queue.clone())
     );
     assert_eq!(s.registry.issuer_info(&s.tbill).redemption_queue, new_queue);
+}
+
+/// Review 2026-12-19: the market keys redemptions by claim id and a new
+/// queue counts from 1 again, so the queue may only move once it is idle.
+#[test]
+fn queue_cannot_move_while_it_has_pending_claims() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let busy = MockQueueClient::new(&s.env, &s.env.register(MockQueue, ()));
+    s.registry.set_redemption_queue(&s.tbill, &busy.address);
+    busy.set_pending(&Vec::from_array(&s.env, [1u64]));
+
+    let next = Address::generate(&s.env);
+    assert_eq!(
+        s.registry.try_set_redemption_queue(&s.tbill, &next),
+        Err(Ok(RegistryError::QueuePending))
+    );
+    s.registry.set_redemption_queue(&s.tbill, &busy.address); // same queue: fine
+
+    busy.set_pending(&Vec::new(&s.env));
+    s.registry.set_redemption_queue(&s.tbill, &next);
+    assert_eq!(s.registry.redemption_queue(&s.tbill), Some(next));
 }
 
 #[test]

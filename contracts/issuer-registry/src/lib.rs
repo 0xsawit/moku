@@ -13,7 +13,7 @@ mod events;
 mod params;
 mod storage;
 
-use moku_types::{IssuerInfo, RegistryError, RiskParams};
+use moku_types::{IssuerInfo, QueueClient, RegistryError, RiskParams};
 use soroban_sdk::{
     Address, Env, String, contract, contractimpl,
     token::{StellarAssetClient, TokenClient},
@@ -49,15 +49,31 @@ impl IssuerRegistry {
     /// `force_settle`). Admin-only, like `set_market`: if the issuer could
     /// pick the queue, it could name its own account and draw the bond to
     /// itself. Works before and after `register_issuer`.
+    ///
+    /// Refused with `QueuePending` while the current queue still has pending
+    /// claims for the asset: the market keys its redemptions by claim id and
+    /// every queue numbers its claims from 1, so the new queue's claims would
+    /// collide with the old queue's open ones.
     #[only_owner]
-    pub fn set_redemption_queue(e: &Env, asset: Address, queue: Address) {
+    pub fn set_redemption_queue(
+        e: &Env,
+        asset: Address,
+        queue: Address,
+    ) -> Result<(), RegistryError> {
         storage::bump_instance(e);
+        if let Some(old) = storage::queue(e, &asset)
+            && old != queue
+            && Self::has_pending_claims(e, &old, &asset)
+        {
+            return Err(RegistryError::QueuePending);
+        }
         storage::set_queue(e, &asset, &queue);
         if let Some(mut info) = storage::try_issuer(e, &asset) {
             info.redemption_queue = queue.clone();
             storage::set_issuer(e, &asset, &info);
         }
         QueueSet { asset, queue }.publish(e);
+        Ok(())
     }
 
     /// Kill switch: an inactive issuer fails `bond_ok`, which blocks new
@@ -323,6 +339,12 @@ impl IssuerRegistry {
         let info = storage::issuer(e, asset);
         info.issuer.require_auth();
         info
+    }
+
+    /// An address that can't answer (not a queue contract, e.g. a wrong
+    /// wiring the admin is fixing) has no claims.
+    fn has_pending_claims(e: &Env, queue: &Address, asset: &Address) -> bool {
+        matches!(QueueClient::new(e, queue).try_pending(asset), Ok(Ok(ids)) if !ids.is_empty())
     }
 }
 
