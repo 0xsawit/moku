@@ -15,6 +15,7 @@ import {
 	formatUsd,
 	shortAddr,
 } from "../../lib/format"
+import { formatSpan } from "../../lib/oracle"
 import { healthTone } from "../../lib/risk"
 import { HF_SCALE } from "../../lib/units"
 import { AuctionChart } from "./AuctionChart"
@@ -60,7 +61,7 @@ const marketStats = (l: Liquidator) => {
 		},
 		{
 			label: "Auction window",
-			value: p ? formatDuration(Number(p.auction_window_secs)) : dash,
+			value: p ? formatSpan(Number(p.auction_window_secs)) : dash,
 		},
 		{ label: "Fallback", value: "Redemption queue" },
 	]
@@ -92,7 +93,7 @@ const LiveAuction = ({
 					auction from the table below. The discount then grows from 0% to{" "}
 					{params ? formatBps(params.max_bonus_bps, 0) : "5%"} over{" "}
 					{params
-						? formatDuration(Number(params.auction_window_secs))
+						? formatSpan(Number(params.auction_window_secs))
 						: "the window"}
 					, and only issuer-approved wallets can bid.
 				</p>
@@ -189,9 +190,9 @@ const LiveAuction = ({
 			)}
 			<p className="small muted" style={{ margin: 0 }}>
 				The discount grows from 0% to {formatBps(params.max_bonus_bps, 0)} over{" "}
-				{formatDuration(Number(params.auction_window_secs))}. Only
-				issuer-approved wallets can bid. If nobody bids, the collateral moves to
-				the <a href="#queue">redemption queue</a>.
+				{formatSpan(Number(params.auction_window_secs))}. Only issuer-approved
+				wallets can bid. If nobody bids, the collateral moves to the{" "}
+				<a href="#queue">redemption queue</a>.
 			</p>
 		</section>
 	)
@@ -301,8 +302,8 @@ const Queue = ({ l, now }: { l: Liquidator; now: number }) => {
 			<p className="small muted" style={{ margin: 0 }}>
 				Unsold collateral is redeemed with the issuer at NAV minus a{" "}
 				{l.params ? formatBps(l.params.redemption_fee_bps, 1) : "0.5%"} fee.
-				Proceeds repay the debt. If the issuer misses the{" "}
-				{formatDuration(deadline)} deadline, anyone can make its bond pay.
+				Proceeds repay the debt. If the issuer misses the {formatSpan(deadline)}{" "}
+				deadline, anyone can make its bond pay.
 			</p>
 			{l.claims.length === 0 && (
 				<span className="small dim">No collateral waiting for redemption.</span>
