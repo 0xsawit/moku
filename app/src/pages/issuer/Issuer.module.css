@@ -1,0 +1,84 @@
+.hero {
+	padding: 24px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 28px;
+	align-items: flex-end;
+}
+
+.heroNote {
+	flex: 1 1 100%;
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+	padding: 12px 14px;
+	font-size: 13px;
+	color: var(--tx2);
+	line-height: 1.5;
+}
+
+.section {
+	padding: 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.actions {
+	display: inline-flex;
+	gap: 6px;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+}
+
+.liquidators {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.liquidator {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 14px;
+}
+
+.liquidator > :first-child {
+	flex: 1;
+}
+
+.formHead {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+}
+
+.formTitle {
+	font-weight: 500;
+}
+
+.field {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 14px;
+}
+
+.fieldInput {
+	min-width: 0;
+	flex: 1;
+	border: 0;
+	background: transparent;
+	color: var(--tx);
+	font-size: 22px;
+	outline: none;
+	padding: 0;
+}
+
+.bondButtons {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+}
