@@ -1,5 +1,5 @@
 import { creditMarket } from "@stellar-scaffold/app-lib/clients"
-import type { Asset } from "guard-oracle"
+import { type Asset } from "guard-oracle"
 import testnet from "../../../deployments/testnet.json"
 
 /**

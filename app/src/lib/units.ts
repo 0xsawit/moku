@@ -13,6 +13,8 @@ export const PRICE_SCALE = 10n ** 14n
 export const HF_SCALE = 10n ** 7n
 /** mkUSDC share price: tUSDC per share, 1e12 scale. */
 export const SHARE_PRICE_SCALE = 10n ** 12n
+/** Borrow index (debt per debt share), 1e12 scale. */
+export const INDEX_SCALE = 10n ** 12n
 /** Ratios: basis points. */
 export const BPS = 10_000n
 /** What `account()` reports as the health factor of a position with no debt. */

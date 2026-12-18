@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { type ReactNode } from "react"
 import styles from "./ui.module.css"
 
 type Tone = "ok" | "warn" | "bad" | "info" | "gold" | undefined
