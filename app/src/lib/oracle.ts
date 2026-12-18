@@ -1,5 +1,7 @@
-import { type AssetCfg } from "guard-oracle"
+import { type AssetCfg, type SourceCfg, type SourceReading } from "guard-oracle"
+import { deployment } from "../config/deployment"
 import { type OracleData } from "../data/protocol"
+import { shortAddr } from "./format"
 
 /** guard-oracle `OracleError` codes, as `price_detail` reports them. */
 export const ORACLE_ERROR: Record<number, string> = {
@@ -67,3 +69,52 @@ export const navSource = (cfg: AssetCfg) => {
 
 /** While the market is closed the NAV alone prices the asset, up to 96 h old. */
 export const CLOSED_NAV_MAX_AGE_SECS = 96 * 3600
+
+/** "15 min", "26 h", "1h 30m" for config ages. */
+export const formatSpan = (secs: number): string => {
+	if (secs < 3600) return `${Math.round(secs / 60)} min`
+	if (secs % 3600 === 0) return `${secs / 3600} h`
+	return `${Math.floor(secs / 3600)}h ${Math.round((secs % 3600) / 60)}m`
+}
+
+/** A source's display name and what kind of feed it is. */
+export const sourceLabel = (src: SourceCfg): { name: string; kind: string } => {
+	switch (src.kind.tag) {
+		case "Sep40":
+			return { name: "Reflector", kind: "SEP-40 feed" }
+		case "RedStone":
+			return { name: "RedStone", kind: "Adapter feed" }
+		case "Chainlink":
+			return { name: "Chainlink", kind: "Price proxy" }
+		case "Push": {
+			const p = src.kind.values[0]
+			if (p.is_nav) return { name: "Issuer NAV", kind: "Posted by issuer" }
+			if (p.publisher === deployment.publisher_a)
+				return { name: "Publisher A", kind: "Push feed (mock)" }
+			if (p.publisher === deployment.publisher_b)
+				return { name: "Publisher B", kind: "Push feed (mock)" }
+			return { name: shortAddr(p.publisher), kind: "Push feed" }
+		}
+	}
+}
+
+export const isNav = (src: SourceCfg) =>
+	src.kind.tag === "Push" && src.kind.values[0].is_nav
+
+/** Median of the readings the oracle used, in USD (14 dp). */
+export const usedMedian = (readings: SourceReading[]): bigint | undefined => {
+	const used = readings
+		.filter((r) => r.status.tag === "Used" && r.price !== undefined)
+		.map((r) => r.price as bigint)
+		.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+	const mid = Math.floor(used.length / 2)
+	const hi = used[mid]
+	if (hi === undefined) return undefined
+	const lo = used[mid - 1]
+	// even count: mean of the two middle values, rounded down like the contract
+	return used.length % 2 || lo === undefined ? hi : (lo + hi) / 2n
+}
+
+/** Signed distance from the median, in bps. */
+export const bpsFrom = (price: bigint, median: bigint): number =>
+	Number(((price - median) * 10_000n) / median)
