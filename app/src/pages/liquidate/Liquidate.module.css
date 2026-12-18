@@ -1,0 +1,77 @@
+.hero {
+	padding: 22px 24px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 40px;
+}
+
+.section {
+	padding: 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.head {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+}
+
+.auction {
+	padding: 14px 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.auctionStats {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.chart {
+	padding: 14px 14px 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.chartHead {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.expire {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.selected td {
+	background: rgba(var(--ov), 0.04);
+}
+
+.claim {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 10px 14px;
+	flex-wrap: wrap;
+}
+
+.claim > :first-child {
+	flex: 1;
+}
+
+@media (max-width: 640px) {
+	.auctionStats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
