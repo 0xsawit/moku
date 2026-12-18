@@ -1,0 +1,148 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
+import { TTBILL, TUSDC } from "../../config/deployment"
+import { useWalletAssets } from "../../data/account"
+import { useTx } from "../../data/useTx"
+import { useNotification } from "../../hooks/useNotification"
+import { useWallet } from "../../hooks/useWallet"
+import { describeError } from "../../lib/errors"
+import { fundWithFriendbot, requestTestTokens } from "../../lib/faucet"
+import { addTrustlines, EXPLORER_URL } from "../../lib/stellar"
+import { CheckList, type Check } from "../ui/CheckList"
+import styles from "./GetStarted.module.css"
+
+type Step = "fund" | "trust" | "tokens"
+
+const LABEL: Record<Step, string> = {
+	fund: "Fund with test XLM",
+	trust: "Add trustlines",
+	tokens: "Get test tokens",
+}
+
+const dismissKey = (address: string) => `moku-onboarded-${address}`
+
+/**
+ * Three steps from a fresh wallet to one that can use Moku on testnet:
+ * XLM from Friendbot, tTBILL and USDC trustlines (the wallet signs), then
+ * the faucet allowlists the wallet and sends 1,000 tTBILL and 5,000 tUSDC.
+ * Shown only while a step is missing for the connected wallet.
+ */
+export const GetStarted = () => {
+	const { address, watching } = useWallet()
+	const wallet = useWalletAssets(address)
+	const { track } = useTx()
+	const { addNotification } = useNotification()
+	const queryClient = useQueryClient()
+	const [running, setRunning] = useState<Step>()
+	// hidden for this wallet: clicked here, or on an earlier visit
+	const [hiddenFor, setHiddenFor] = useState<string>()
+	const dismissed =
+		Boolean(address) &&
+		(hiddenFor === address ||
+			localStorage.getItem(dismissKey(address ?? "")) === "1")
+
+	const w = wallet.data
+	if (!address || watching || !w || dismissed) return null
+
+	const tbill = w.trustlines[TTBILL.code]
+	const usdc = w.trustlines[TUSDC.code]
+	const done: Record<Step, boolean> = {
+		fund: w.funded,
+		trust: Boolean(tbill?.exists && usdc?.exists),
+		tokens:
+			Boolean(tbill?.authorized) &&
+			((tbill?.balance ?? 0n) > 0n || (usdc?.balance ?? 0n) > 0n),
+	}
+	const next = (["fund", "trust", "tokens"] as const).find((s) => !done[s])
+	if (!next) return null
+
+	const refresh = () => queryClient.invalidateQueries()
+
+	const runStep = async (step: Step): Promise<boolean> => {
+		setRunning(step)
+		try {
+			if (step === "fund") {
+				await fundWithFriendbot(address)
+				addNotification("Funded with 10,000 test XLM.", "success")
+			} else if (step === "trust") {
+				const missing = [TTBILL, TUSDC].filter(
+					(a) => !w.trustlines[a.code]?.exists,
+				)
+				const outcome = await track("Add trustlines", async (from, sign) => ({
+					value: undefined,
+					hash: await addTrustlines(from, missing, sign),
+				}))
+				if (!outcome.ok) return false
+			} else {
+				const res = await requestTestTokens(address)
+				addNotification(
+					`Allowlisted for tTBILL. Received ${Number(res.sent.tbill).toLocaleString()} tTBILL and ${Number(res.sent.usdc).toLocaleString()} tUSDC.`,
+					"success",
+					res.hash
+						? { href: `${EXPLORER_URL}/tx/${res.hash}`, label: "View" }
+						: undefined,
+				)
+			}
+			await refresh()
+			return true
+		} catch (err) {
+			addNotification(describeError(err), "error")
+			return false
+		} finally {
+			setRunning(undefined)
+		}
+	}
+
+	/** Runs every missing step in order, stopping at the first failure. */
+	const runAll = async () => {
+		for (const step of ["fund", "trust", "tokens"] as const) {
+			if (done[step]) continue
+			if (!(await runStep(step))) return
+		}
+	}
+
+	const state = (step: Step): Check["state"] =>
+		done[step] ? "ok" : running === step ? "wait" : "warn"
+
+	return (
+		<section className={`glass ${styles.card}`} aria-label="Get started">
+			<div className={styles.text}>
+				<span className={styles.title}>New here? Get test tokens</span>
+				<span className="small muted">
+					Moku runs on Stellar testnet with mock assets. Three quick steps and
+					this wallet can borrow, lend and repay.
+				</span>
+			</div>
+			<CheckList
+				checks={[
+					{ label: "Test XLM for fees", state: state("fund") },
+					{ label: "tTBILL and USDC trustlines", state: state("trust") },
+					{
+						label: "Allowlisted, 1,000 tTBILL + 5,000 tUSDC",
+						state: state("tokens"),
+					},
+				]}
+			/>
+			<div className={styles.actions}>
+				<button
+					type="button"
+					className="btn btn-gold"
+					disabled={running !== undefined}
+					onClick={() => void runAll()}
+				>
+					{running ? `${LABEL[running]}…` : LABEL[next]}
+				</button>
+				<button
+					type="button"
+					className="btn btn-sm"
+					onClick={() => {
+						localStorage.setItem(dismissKey(address), "1")
+						setHiddenFor(address)
+					}}
+				>
+					Hide
+				</button>
+			</div>
+		</section>
+	)
+}

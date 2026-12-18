@@ -1,3 +1,4 @@
+import { GetStarted } from "../../components/onboarding/GetStarted"
 import { MarketBar } from "../../components/shell/MarketBar"
 import { HeroStat, Money } from "../../components/ui/Stats"
 import {
@@ -108,6 +109,7 @@ const LendPage = () => {
 	return (
 		<>
 			<MarketBar stats={marketStats(l)} />
+			<GetStarted />
 			<div className="columns">
 				<div className="col-main">
 					<section className={`glass ${styles.hero}`}>

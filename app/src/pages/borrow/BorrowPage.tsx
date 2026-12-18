@@ -1,6 +1,7 @@
 import { connectWallet } from "@stellar-scaffold/app-lib"
 import { useState } from "react"
 import { Link } from "react-router-dom"
+import { GetStarted } from "../../components/onboarding/GetStarted"
 import { MarketBar } from "../../components/shell/MarketBar"
 import { AssetRow } from "../../components/ui/AssetRow"
 import { Meter } from "../../components/ui/Meter"
@@ -366,6 +367,7 @@ const BorrowPage = () => {
 						: undefined
 				}
 			/>
+			<GetStarted />
 			<div className="columns">
 				<div className="col-main">
 					<Hero b={b} />
