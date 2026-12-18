@@ -15,10 +15,9 @@
   },
   "dependencies": {
     "@stellar-scaffold/app-lib": "*",
+    "@stellar/stellar-sdk": "^16.4.1",
     "@tanstack/react-query": "^5.90.17",
-    "@theahaco/contract-explorer": "^1.3.0",
     "@theahaco/ts-config": "^1.3.0",
-    "lossless-json": "^4.3.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-router-dom": "^7.18.1"
