@@ -37,6 +37,7 @@ const MARKET: Record<number, string> = {
 	22: "Unknown redemption claim.",
 	23: "There's no debt to repay.",
 	24: "Invalid rate model.",
+	25: "The redemption queue reused a claim id that is still open.",
 	100: "Not enough mkUSDC.",
 	101: "The mkUSDC allowance is too low.",
 }
@@ -51,6 +52,7 @@ const ORACLE: Record<number, string> = {
 	7: "A newer price is already published for this source.",
 	8: "Unknown price source.",
 	9: "Invalid oracle config.",
+	10: "The issuer NAV is too far from the other publishers' prices.",
 }
 
 const REGISTRY: Record<number, string> = {
@@ -66,6 +68,7 @@ const REGISTRY: Record<number, string> = {
 	10: "Enter a valid amount.",
 	11: "That redemption queue isn't approved.",
 	12: "The bond can only pay the market.",
+	13: "The current redemption queue still has pending claims.",
 }
 
 const QUEUE: Record<number, string> = {

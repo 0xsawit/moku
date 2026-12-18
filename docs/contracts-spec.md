@@ -1,9 +1,9 @@
 # Moku contract interface spec
 
-Status: **v0.6 (2026-12-16)**. All four contracts are implemented: guard-oracle,
+Status: **v0.7 (2026-12-19)**. All four contracts are implemented: guard-oracle,
 issuer-registry and the borrow path (PR #4), then redemption-queue, the Dutch auction,
 the redemption fallback and `reconcile` (v0.5), then the fixes from the 2026-12-16
-audit (v0.6). Where the code differs from this text, see section 8. Decisions Harun made
+audit (v0.6) and the 2026-12-19 review (v0.7). Where the code differs from this text, see section 8. Decisions Harun made
 on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
@@ -46,11 +46,11 @@ One isolated market: **tTBILL collateral in, tUSDC debt out, one issuer.**
 | Actor | Contract calls |
 |---|---|
 | Moku admin (owner) | `__constructor`, `set_*` wiring, oracle source config, pause |
-| Issuer | registry `register_issuer`, `post_bond`, `set_liquidator`, `set_risk_params`; oracle `publish_nav`; queue `settle`; SAC `set_authorized`, `clawback` (outside Moku) |
+| Issuer | registry `register_issuer`, `post_bond`, `set_liquidator`, `set_risk_params`; oracle `publish_nav`; queue `settle`; market `set_position_frozen`, `reconcile` (v0.7); SAC `set_authorized`, `clawback` (outside Moku) |
 | Mock publishers | oracle `publish` |
 | Supplier | market `supply`, `withdraw_supply` |
 | Borrower | market `deposit_collateral`, `borrow`, `repay`, `withdraw_collateral` |
-| Anyone / keeper | market `start_auction`, `expire_auction`, `reconcile`, `accrue` |
+| Anyone / keeper | market `start_auction`, `expire_auction`, `accrue` |
 | Approved liquidator | market `bid` |
 
 ---
@@ -199,7 +199,7 @@ fn remove_asset(e, asset: Asset);
 // --- asset admin (issuer) ---
 fn set_market_hours(e, asset: Asset, hours: MarketHours);       // asset_admin.require_auth()
 fn set_force_closed(e, asset: Asset, closed: bool);              // asset_admin.require_auth()
-fn set_publisher(e, asset: Asset, source_id: u32, publisher: Address);
+fn set_publisher(e, asset: Asset, source_id: u32, publisher: Address); // NAV: asset_admin; others: owner
 
 // --- publishers ---
 fn publish(e, publisher: Address, asset: Asset, source_id: u32, price: i128, timestamp: u64);
@@ -228,6 +228,8 @@ fn price(e, asset: Asset, timestamp: u64) -> Option<PriceData>;  // None (no his
    `Stale` (`now - ts > source.max_age_secs`).
 3. If market **closed** (`hours` set and outside window, or `force_closed`):
    take the latest NAV reading, require age <= 96 h (closed NAV max age, decided),
+   and (v0.7) within `max_deviation_bps` of the median of the other sources' latest
+   readings, fresh or stale (`NavDeviant` otherwise; skipped when none has reported);
    return `nav * (10_000 - closed_haircut_bps) / 10_000`. No quorum needed.
 4. If open: median of fresh readings; drop readings with
    `|p - median| * 10_000 / median > max_deviation_bps` (`Deviant`); recompute median
@@ -257,6 +259,8 @@ Cross-contract calls use `try_` client variants so one broken feed can't revert 
 | 6 | `TimestampInFuture` |
 | 7 | `TimestampNotIncreasing` |
 | 8 | `UnknownSource` |
+| 9 | `InvalidConfig` |
+| 10 | `NavDeviant` (v0.7) |
 
 ---
 
@@ -298,7 +302,7 @@ fn __constructor(e, owner: Address, bond_token: Address);
 
 // --- admin ---
 fn set_market(e, asset: Address, market: Address);          // only_owner
-fn set_redemption_queue(e, asset: Address, queue: Address); // only_owner (v0.6), also before registration
+fn set_redemption_queue(e, asset: Address, queue: Address) -> Result<(), RegistryError>; // only_owner (v0.6), also before registration; QueuePending while the old queue has pending claims (v0.7)
 fn set_active(e, asset: Address, active: bool);             // only_owner (kill switch)
 
 // --- issuer ---
@@ -330,17 +334,17 @@ fn bond_ok(e, asset: Address) -> bool;                      // active && bond >=
 ```
 
 Param validation in `set_risk_params`: `max_ltv < liq_threshold <= 9500`,
-`close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window >= 60`,
-`redemption_fee <= 500`. One-way rules for the issuer (`ParamIncreaseNeedsAdmin`
+`close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window in 60..=86_400`,
+`redemption_fee <= 500`, `settle_deadline in 60..=2_592_000` (30 days). One-way rules for the issuer (`ParamIncreaseNeedsAdmin`
 otherwise; the other way goes through `admin_set_risk_params`, only_owner):
 
 - Decided 2026-12-15: `max_ltv_bps` and `liq_threshold_bps` may only go **down**,
   `min_bond` may only go **up**.
 - Decided 2026-12-16: `max_bonus_bps`, `redemption_fee_bps` and `settle_deadline_secs`
   may only go **down** (running auctions and claims read them live).
-
-`close_factor_bps`, `auction_window_secs` and `borrow_cap` stay issuer-set within the
-ranges above.
+- v0.7 (2026-12-19 review): `auction_window_secs` and `borrow_cap` may only go **down**,
+  `close_factor_bps` only **up** (otherwise the issuer could slow liquidations down or
+  lend more of the suppliers' cash against its token).
 
 ### Events
 
@@ -369,6 +373,7 @@ ranges above.
 | 10 | `InvalidAmount` |
 | 11 | `QueueNotApproved` (v0.6) |
 | 12 | `RecipientNotMarket` (v0.6) |
+| 13 | `QueuePending` (v0.7) |
 
 ---
 
@@ -492,7 +497,7 @@ fn on_redemption_settled(e, claim_id: u64, usdc_amount: i128);   // queue.requir
 // --- circuit breaker ---
 fn set_position_frozen(e, borrower: Address, frozen: bool);
 //   registry.issuer_info(collateral).issuer.require_auth(); emits position_frozen
-fn reconcile(e, borrower: Address);           // anyone; see below
+fn reconcile(e, borrower: Address);           // issuer (v0.7); see below
 
 // --- keeper / views ---
 fn accrue(e);
@@ -560,7 +565,8 @@ market address does not say *whose* tTBILL was taken. Detection is easy
 - **A. Freeze-first rule (chosen by Harun, 2026-12-15).** `reconcile(borrower)` is valid only when the
   borrower is frozen (`position.frozen` or SAC `authorized(borrower) == false`) and a
   shortfall exists. (Clawback from the market works even while frozen, verified on
-  testnet, so the issuer flow is: freeze position, clawback from market, anyone reconciles.) Shortfall is attributed to
+  testnet, so the issuer flow is: freeze position, clawback from market, reconcile; since
+  v0.7 only the issuer may call `reconcile`.) Shortfall is attributed to
   that frozen borrower: `taken = min(shortfall, position.collateral)`. No extra issuer
   call; matches demo C (freeze, then clawback, then reconcile).
 - **B. Issuer declares.** Issuer calls `registry.declare_clawback(asset, borrower, amount)`
@@ -633,6 +639,7 @@ when fully covered. If bond can't cover: remaining debt becomes bad debt
 | 20 | `BorrowerNotFrozen` (reconcile option A) |
 | 21 | `NotQueue` |
 | 22 | `UnknownClaim` |
+| 25 | `ClaimIdTaken` (v0.7) |
 
 ---
 
@@ -836,3 +843,19 @@ Differences between the code and the sections above, and why.
 Testnet setup (scripts/testnet/deploy.sh): tTBILL uses NYSE hours (Mon-Fri 13:30-20:00 UTC),
 so outside them the collateral is priced at NAV - 2% and the borrow limit for 1,000 tTBILL
 is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it works either way.
+
+### v0.7: fixes from the 2026-12-19 review
+
+| Where | Before | Now | Why |
+|---|---|---|---|
+| oracle deviation check and median | `\|p - median\| * 10_000` and `(a + b) / 2` | overflow-free: a reading too far off to measure counts as `Deviant`; even median is `lo + (hi - lo) / 2` | one absurd price overflowed and failed the whole `safe_price`, stopping borrows and liquidations |
+| oracle `price_detail` | panicked on any `AssetNotSupported` | panics only when the asset itself is unknown; a missing quote asset shows as `error` | the monitor view promises not to fail for a supported asset |
+| oracle closed market and `nav()` | the NAV alone, any value | the NAV must stay within `max_deviation_bps` of the median of the other sources' latest readings, fresh or stale (`NavDeviant`, 10) | with `set_force_closed` or outside trading hours, and for redemption quotes, the issuer's NAV alone set the price |
+| oracle `set_publisher` | asset admin, any Push source | asset admin only for the NAV source; the other publishers need the owner | the issuer could replace the publishers that are there to check its NAV |
+| registry risk params | `auction_window_secs` and `settle_deadline_secs` had no upper bound; the issuer could freely change `auction_window_secs`, `close_factor_bps`, `borrow_cap` | windows capped at 1 day and 30 days; the issuer may only shorten the window, lower the cap and raise the close factor | `now + window` overflowed (`start_auction`, `force_settle` always failed), a very long window meant auctions never ended, and a higher cap or smaller close factor made the market riskier without the admin |
+| queue `force_settle` | burned the claim's tTBILL first | tries the burn and pays from the bond even when the SAC refuses it | the issuer could freeze or claw back the queue's tTBILL so `force_settle` always failed and the bond never paid |
+| market `utilization_bps` | cast to `u32`, then capped at 10_000 | capped, then cast | a ratio above `u32::MAX` bps wrapped to a small number and charged a near-base rate |
+| market `reconcile` | the bond repaid the borrower's whole debt, however little was taken | clears `debt * taken / collateral` (shares rounded down); the rest of the debt stays with the remaining collateral | a 1-stroop clawback wiped the whole debt, and with a short bond suppliers absorbed bad debt while the borrower kept nearly all the collateral |
+| market `reconcile` caller | anyone | the issuer (`require_auth`) | with two frozen borrowers, any caller chose which one absorbed a clawback; the issuer already has to freeze someone before `reconcile` works, so it gives nothing up |
+| market `expire_auction` with no collateral left | closed the auction and left the debt (it "can be repaid") | also before `end`: writes the debt off as bad debt (`BadDebt`), suppliers absorb it; no bond draw (a price gap is not the issuer's fault) | the leftover debt kept accruing interest and counting in `total_assets`, so `share_price` overstated what suppliers own and early withdrawers were paid out of later ones |
+| registry `set_redemption_queue`; market `expire_auction` | the queue could move while it had pending claims | refused with `QueuePending` (13) while the current queue reports pending claims for the asset (an address that can't answer counts as idle); the market also refuses a claim id it already holds a record for (`ClaimIdTaken`, 25) | the market keys redemptions by claim id and every queue counts from 1, so the new queue's claim overwrote the old one's record: that claim could never settle and its debt stayed in `in_redemption` |

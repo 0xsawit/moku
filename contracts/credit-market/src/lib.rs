@@ -402,18 +402,23 @@ impl CreditMarket {
         PositionFrozen { borrower, frozen }.publish(e);
     }
 
-    /// Anyone, after the issuer clawed back tTBILL from the market.
+    /// The issuer, after clawing back tTBILL from the market.
     ///
     /// Clawback from the market's single balance doesn't say whose collateral
-    /// was taken, so the shortfall is attributed to a **frozen** borrower:
-    /// frozen in the market or deauthorized on the tTBILL SAC.
+    /// was taken, so the issuer names the borrower, who must be **frozen**:
+    /// frozen in the market or deauthorized on the tTBILL SAC. Only the issuer
+    /// knows whose tTBILL it took; anyone else could pin the shortfall on the
+    /// wrong frozen borrower.
     /// `taken = min(shortfall, collateral)`.
-    /// The issuer bond then repays the borrower's whole debt; what the bond
-    /// can't cover is bad debt. Collateral left over stays with the borrower
-    /// (they can withdraw it once unfrozen). Returns the tTBILL taken.
+    /// The issuer bond then repays the part of the debt that `taken` backed,
+    /// `debt * taken / collateral` (so the position keeps its LTV); what the
+    /// bond can't cover is bad debt. The rest of the debt and collateral stays
+    /// with the borrower and moves normally once unfrozen. Returns the tTBILL
+    /// taken.
     pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
+        guards::issuer_info(e, &cfg).issuer.require_auth();
         let mut pos = storage::position(e, &borrower);
         if !guards::is_frozen(e, &cfg, &borrower, &pos) {
             return Err(MarketError::BorrowerNotFrozen);
@@ -430,18 +435,26 @@ impl CreditMarket {
         if taken <= 0 {
             return Err(MarketError::NoShortfall);
         }
-        pos.collateral -= taken;
-        s.booked_collateral -= taken;
         if pos.status == PositionStatus::InAuction {
             storage::remove_auction(e, &borrower);
         }
 
-        // the issuer took the collateral, so its bond repays the debt
+        // The issuer took the collateral, so its bond repays the debt that
+        // collateral backed: its share of the debt shares, rounded down
+        // (against the borrower), or all of them when nothing is left.
         let debt = health::debt(&pos, &s);
-        s.total_debt_shares -= pos.debt_shares;
-        pos.debt_shares = 0;
-        let covered = if debt > 0 {
-            Self::cover_from_bond(e, &cfg, &borrower, debt)
+        let cleared = if taken == pos.collateral {
+            pos.debt_shares
+        } else {
+            mul_div_floor(pos.debt_shares, taken, pos.collateral)
+        };
+        pos.collateral -= taken;
+        s.booked_collateral -= taken;
+        pos.debt_shares -= cleared;
+        s.total_debt_shares -= cleared;
+        let repaid = debt - health::debt(&pos, &s);
+        let covered = if repaid > 0 {
+            Self::cover_from_bond(e, &cfg, &borrower, repaid)
         } else {
             0
         };
@@ -628,6 +641,9 @@ impl CreditMarket {
     /// claim id. If the position recovered (price up, debt repaid), the
     /// auction just closes and 0 is returned; that is allowed before the
     /// window ends too, so a healthy borrower isn't stuck `InAuction`.
+    /// Likewise when the bids took all the collateral: debt left over can't
+    /// be repaid from anything any more, so it is written off as bad debt
+    /// (suppliers absorb it) instead of accruing interest forever.
     pub fn expire_auction(e: &Env, borrower: Address) -> Result<u64, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
@@ -637,20 +653,31 @@ impl CreditMarket {
         guards::not_frozen(e, &cfg, &borrower, &pos)?;
 
         let debt = health::debt(&pos, &s);
-        let params = guards::risk_params(e, &cfg);
-        let price = match guards::price(e, &cfg) {
-            Ok(price) => price,
-            Err(_) if !ended => return Err(MarketError::AuctionNotEnded),
-            Err(err) => return Err(err),
+        let emptied = pos.collateral == 0;
+        let recovered = !emptied && {
+            let params = guards::risk_params(e, &cfg);
+            let price = match guards::price(e, &cfg) {
+                Ok(price) => price,
+                Err(_) if !ended => return Err(MarketError::AuctionNotEnded),
+                Err(err) => return Err(err),
+            };
+            health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt)
         };
-        let recovered = health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt);
-        if !ended && !recovered {
+        if !ended && !recovered && !emptied {
             return Err(MarketError::AuctionNotEnded);
         }
         storage::remove_auction(e, &borrower);
-        if recovered || pos.collateral == 0 {
-            // Nothing to redeem. (No collateral but debt left: the bids took
-            // it all; the debt stays and can be repaid.)
+        if recovered || emptied {
+            if debt > 0 && emptied {
+                s.total_debt_shares -= pos.debt_shares;
+                pos.debt_shares = 0;
+                storage::set_state(e, &s);
+                BadDebt {
+                    borrower: borrower.clone(),
+                    amount: debt,
+                }
+                .publish(e);
+            }
             pos.status = PositionStatus::Active;
             storage::set_position(e, &borrower, &pos);
             AuctionClosed {
@@ -673,6 +700,11 @@ impl CreditMarket {
         // the market is the calling contract, so its auth for enqueue is implicit
         let claim_id =
             QueueClient::new(e, &queue).enqueue(&market, &borrower, &cfg.collateral, &collateral);
+        // Never overwrite another claim's record: that claim could then never
+        // settle and its debt would stay in `in_redemption` for good.
+        if storage::redemption(e, claim_id).is_some() {
+            return Err(MarketError::ClaimIdTaken);
+        }
 
         storage::set_redemption(
             e,

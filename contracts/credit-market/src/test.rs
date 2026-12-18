@@ -13,7 +13,7 @@ use issuer_registry::{IssuerRegistry, IssuerRegistryClient};
 use moku_types::{Asset, RiskParams};
 use redemption_queue::{RedemptionQueue, RedemptionQueueClient};
 use soroban_sdk::{
-    Env, IntoVal, Symbol,
+    Env, IntoVal, Symbol, contract, contractimpl,
     testutils::{
         Address as _, AuthorizedFunction, IssuerFlags, Ledger, MockAuth, MockAuthInvoke,
         StellarAssetContract,
@@ -23,6 +23,27 @@ use soroban_sdk::{
 };
 
 const UNIT: i128 = 10_000_000; // 1 token, 7 dp
+
+/// A queue that numbers every claim 1, as a freshly deployed queue would
+/// right after the old one handed out claim 1.
+#[contract]
+pub struct FixedIdQueue;
+
+#[contractimpl]
+impl FixedIdQueue {
+    pub fn enqueue(
+        _e: Env,
+        _market: Address,
+        _borrower: Address,
+        _asset: Address,
+        _a: i128,
+    ) -> u64 {
+        1
+    }
+    pub fn pending(e: Env, _asset: Address) -> soroban_sdk::Vec<u64> {
+        soroban_sdk::Vec::new(&e)
+    }
+}
 const ONE: i128 = 100_000_000_000_000; // 1.0 at 14 dp
 const START: u64 = 1_797_206_400; // 2026-12-14
 const YEAR: u64 = 31_536_000;
@@ -737,6 +758,38 @@ fn bid_takes_at_most_all_collateral() {
 }
 
 #[test]
+fn debt_left_without_collateral_is_written_off() {
+    let t = setup();
+    // NAV crash to 0.30: 1000 tTBILL = 300 tUSDC against 700 debt
+    open_and_drop(&t, 700 * UNIT, 30 * ONE / 100);
+    let mut p = params();
+    p.close_factor_bps = 10_000;
+    t.registry.admin_set_risk_params(&t.tbill.address, &p);
+    t.market.start_auction(&t.liq, &t.borrower);
+    t.market.bid(&t.liq, &t.borrower, &(700 * UNIT)); // takes all 1000 tTBILL
+    let left = t.market.debt_of(&t.borrower);
+    assert!(left > 0);
+    let share_price = t.market.share_price();
+
+    // nothing left to sell: closes before the window ends, debt written off
+    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.total_debt(), 0);
+    assert!(t.market.share_price() < share_price); // suppliers absorb it
+    let pos = t.market.position(&t.borrower);
+    assert_eq!((pos.collateral, pos.status), (0, PositionStatus::Active));
+    assert_eq!(
+        t.market.try_start_auction(&t.liq, &t.borrower),
+        err(MarketError::PositionHealthy)
+    );
+
+    // and it no longer earns phantom interest
+    let share_price = t.market.share_price();
+    advance(&t, 30 * 86_400);
+    assert_eq!(t.market.share_price(), share_price);
+}
+
+#[test]
 fn frozen_or_unpriced_positions_are_not_auctioned() {
     let t = setup();
     open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
@@ -856,6 +909,46 @@ fn silent_issuer_is_paid_for_by_the_bond() {
 }
 
 #[test]
+fn queue_with_pending_claims_cannot_be_replaced() {
+    let t = setup();
+    let (claim, _) = expire_unsold(&t, 80 * ONE / 100);
+    let next = t.env.register(FixedIdQueue, ());
+    assert_eq!(
+        t.registry.try_set_redemption_queue(&t.tbill.address, &next),
+        Err(Ok(moku_types::RegistryError::QueuePending))
+    );
+    t.queue.settle(&claim);
+    t.registry.set_redemption_queue(&t.tbill.address, &next);
+}
+
+#[test]
+fn a_reused_claim_id_never_overwrites_a_pending_redemption() {
+    let t = setup();
+    let fixed = t.env.register(FixedIdQueue, ());
+    t.registry.set_redemption_queue(&t.tbill.address, &fixed);
+    t.tbill.set_authorized(&fixed, &true);
+    let (claim, _) = expire_unsold(&t, 80 * ONE / 100);
+    assert_eq!(claim, 1);
+
+    // a second unsold position gets claim id 1 again
+    let other = Address::generate(&t.env);
+    t.tbill.set_authorized(&other, &true);
+    t.tbill.mint(&other, &(1_000 * UNIT));
+    set_prices(&t, ONE, ONE);
+    t.market.deposit_collateral(&other, &(1_000 * UNIT));
+    t.market.borrow(&other, &(700 * UNIT));
+    advance(&t, 1);
+    set_prices(&t, ONE, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &other);
+    advance(&t, 120);
+    assert_eq!(
+        t.market.try_expire_auction(&other),
+        err(MarketError::ClaimIdTaken)
+    );
+    assert_eq!(t.market.redemption(&1).unwrap().borrower, t.borrower);
+}
+
+#[test]
 fn recovered_position_just_closes_the_auction() {
     let t = setup();
     open_and_drop(&t, 700 * UNIT, 85 * ONE / 100);
@@ -928,6 +1021,7 @@ fn clawback_reconcile_repays_the_debt_from_the_bond() {
     t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
     let debt = t.market.debt_of(&t.borrower);
     assert_eq!(t.market.reconcile(&t.borrower), 1_000 * UNIT);
+    assert_eq!(t.env.auths()[0].0, t.issuer); // only the issuer names the borrower
 
     let pos = t.market.position(&t.borrower);
     assert_eq!(pos.status, PositionStatus::Closed);
@@ -972,7 +1066,7 @@ fn reconcile_needs_a_frozen_borrower() {
 }
 
 #[test]
-fn partial_clawback_leaves_the_rest_to_the_borrower() {
+fn partial_clawback_clears_only_the_debt_it_backed() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
     t.market.borrow(&t.borrower, &(650 * UNIT));
@@ -980,16 +1074,37 @@ fn partial_clawback_leaves_the_rest_to_the_borrower() {
     t.tbill.clawback(&t.market.address, &(400 * UNIT));
     assert_eq!(t.market.reconcile(&t.borrower), 400 * UNIT);
 
+    // 40% of the collateral was taken, so the bond repays 40% of the debt
     let pos = t.market.position(&t.borrower);
     assert_eq!(pos.collateral, 600 * UNIT);
     assert_eq!(pos.status, PositionStatus::Active);
-    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.debt_of(&t.borrower), 390 * UNIT);
+    assert_eq!(t.registry.bond_balance(&t.tbill.address), 4_740 * UNIT);
     assert_eq!(
         t.market.try_withdraw_collateral(&t.borrower, &(600 * UNIT)),
         err(MarketError::AccountFrozen)
     );
     t.market.set_position_frozen(&t.borrower, &false);
+    t.market.repay(&t.borrower, &t.borrower, &(390 * UNIT));
     t.market.withdraw_collateral(&t.borrower, &(600 * UNIT));
+}
+
+#[test]
+fn a_tiny_clawback_does_not_forgive_the_debt() {
+    let t = setup();
+    let rich = Address::generate(&t.env);
+    t.tbill.set_authorized(&rich, &true);
+    t.tbill.mint(&rich, &(20_000 * UNIT));
+    t.market.deposit_collateral(&rich, &(20_000 * UNIT));
+    t.market.borrow(&rich, &(9_000 * UNIT));
+    let share_price = t.market.share_price();
+
+    t.market.set_position_frozen(&rich, &true);
+    t.tbill.clawback(&t.market.address, &1);
+    assert_eq!(t.market.reconcile(&rich), 1);
+    assert_eq!(t.market.debt_of(&rich), 9_000 * UNIT);
+    assert_eq!(t.registry.bond_balance(&t.tbill.address), 5_000 * UNIT);
+    assert!(t.market.share_price() >= share_price);
 }
 
 #[test]

@@ -2,12 +2,29 @@ extern crate std;
 
 use super::*;
 use soroban_sdk::{
-    Env, IntoVal, String, Symbol,
+    Env, IntoVal, String, Symbol, Vec, contract, contractimpl, symbol_short,
     testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
 };
 
 const UNIT: i128 = 10_000_000; // 1 token, 7 decimals
+
+/// Stands in for redemption-queue's `pending` view.
+#[contract]
+pub struct MockQueue;
+
+#[contractimpl]
+impl MockQueue {
+    pub fn set_pending(e: Env, ids: Vec<u64>) {
+        e.storage().instance().set(&symbol_short!("p"), &ids);
+    }
+    pub fn pending(e: Env, _asset: Address) -> Vec<u64> {
+        e.storage()
+            .instance()
+            .get(&symbol_short!("p"))
+            .unwrap_or_else(|| Vec::new(&e))
+    }
+}
 
 fn demo_params() -> RiskParams {
     RiskParams {
@@ -222,7 +239,7 @@ fn issuer_may_only_lower_bonus_fee_and_settle_deadline() {
     let raises: [fn(&mut RiskParams); 3] = [
         |p| p.max_bonus_bps = 2_000,
         |p| p.redemption_fee_bps = 500,
-        |p| p.settle_deadline_secs = 10 * 31_536_000,
+        |p| p.settle_deadline_secs = 7 * 86_400,
     ];
     for raise in raises {
         let mut p = lower.clone();
@@ -233,6 +250,46 @@ fn issuer_may_only_lower_bonus_fee_and_settle_deadline() {
         s.registry.admin_set_risk_params(&s.tbill, &lower);
     }
     assert_eq!(s.registry.risk_params(&s.tbill), lower);
+}
+
+/// Review 2026-12-19: a longer auction, a smaller close factor or a higher
+/// borrow cap makes the market riskier, so only the admin may move them
+/// that way; and no one may set a window long enough to never end.
+#[test]
+fn issuer_cannot_slow_liquidations_or_raise_the_cap() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    let mut safer = demo_params();
+    safer.auction_window_secs = 60;
+    safer.close_factor_bps = 10_000;
+    safer.borrow_cap = 5_000 * UNIT;
+    s.registry.set_risk_params(&s.tbill, &safer);
+
+    let riskier: [fn(&mut RiskParams); 3] = [
+        |p| p.auction_window_secs = 120,
+        |p| p.close_factor_bps = 5_000,
+        |p| p.borrow_cap = 10_000 * UNIT,
+    ];
+    for risk in riskier {
+        let mut p = safer.clone();
+        risk(&mut p);
+        let res = s.registry.try_set_risk_params(&s.tbill, &p);
+        assert_eq!(res, Err(Ok(RegistryError::ParamIncreaseNeedsAdmin)));
+        s.registry.admin_set_risk_params(&s.tbill, &p);
+        s.registry.admin_set_risk_params(&s.tbill, &safer);
+    }
+
+    let endless: [fn(&mut RiskParams); 2] = [
+        |p| p.auction_window_secs = u64::MAX,
+        |p| p.settle_deadline_secs = u64::MAX,
+    ];
+    for endless in endless {
+        let mut p = safer.clone();
+        endless(&mut p);
+        let res = s.registry.try_admin_set_risk_params(&s.tbill, &p);
+        assert_eq!(res, Err(Ok(RegistryError::InvalidParams)));
+    }
 }
 
 #[test]
@@ -364,6 +421,28 @@ fn admin_can_move_the_queue_after_registration() {
         Some(new_queue.clone())
     );
     assert_eq!(s.registry.issuer_info(&s.tbill).redemption_queue, new_queue);
+}
+
+/// Review 2026-12-19: the market keys redemptions by claim id and a new
+/// queue counts from 1 again, so the queue may only move once it is idle.
+#[test]
+fn queue_cannot_move_while_it_has_pending_claims() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let busy = MockQueueClient::new(&s.env, &s.env.register(MockQueue, ()));
+    s.registry.set_redemption_queue(&s.tbill, &busy.address);
+    busy.set_pending(&Vec::from_array(&s.env, [1u64]));
+
+    let next = Address::generate(&s.env);
+    assert_eq!(
+        s.registry.try_set_redemption_queue(&s.tbill, &next),
+        Err(Ok(RegistryError::QueuePending))
+    );
+    s.registry.set_redemption_queue(&s.tbill, &busy.address); // same queue: fine
+
+    busy.set_pending(&Vec::new(&s.env));
+    s.registry.set_redemption_queue(&s.tbill, &next);
+    assert_eq!(s.registry.redemption_queue(&s.tbill), Some(next));
 }
 
 #[test]

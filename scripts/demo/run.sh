@@ -208,10 +208,10 @@ scenario_c() {
   invoke moku-issuer "$TBILL" clawback --from "$MARKET" --amount "$(tok 1000)" >/dev/null
   say "market holds $(fmt tok "$(balance "$TBILL" "$MARKET")") tTBILL, books $(fmt tok "$(field "$(view "$MARKET" state)" booked_collateral)")"
 
-  step "Anyone calls reconcile: the shortfall belongs to the frozen borrower, the bond repays"
+  step "The issuer calls reconcile on dave: the shortfall is his, the bond repays"
   bond_before=$(view "$REGISTRY" bond_balance --asset "$TBILL" | num)
   debt=$(view "$MARKET" debt_of --who "$who" | num)
-  taken=$(invoke moku-admin "$MARKET" reconcile --borrower "$who" | num)
+  taken=$(invoke moku-issuer "$MARKET" reconcile --borrower "$who" | num)
   bond_after=$(view "$REGISTRY" bond_balance --asset "$TBILL" | num)
   paid=$((bond_before - bond_after))
   show_account dave

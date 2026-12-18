@@ -47,7 +47,7 @@ pub fn utilization_bps(s: &MarketState) -> u32 {
     if assets <= 0 {
         return 0;
     }
-    (mul_div_floor(total_debt(s) + s.in_redemption, BPS, assets) as u32).min(10_000)
+    mul_div_floor(total_debt(s) + s.in_redemption, BPS, assets).min(BPS) as u32
 }
 
 /// base + slope1 * min(u, kink) / kink + slope2 * max(u - kink, 0) / (1 - kink)
@@ -131,6 +131,24 @@ mod test {
         assert_eq!(after.borrow_index, INDEX_SCALE * 107 / 100);
         assert_eq!(total_debt(&after), 856 * 10_000_000); // 800 + 7%
         assert_eq!(after.reserves, 56 * 1_000_000); // 10% of 56 interest
+    }
+
+    #[test]
+    fn utilization_is_capped_before_the_cast() {
+        // debt 2^32 + 5 against assets of 10_000: 2^32 + 5 bps, which a
+        // u32 cast would wrap to 5
+        let debt = (1i128 << 32) + 5;
+        let s = MarketState {
+            total_debt_shares: debt,
+            borrow_index: INDEX_SCALE,
+            cash: 0,
+            reserves: debt - 10_000,
+            booked_collateral: 0,
+            in_redemption: 0,
+            last_accrual: 0,
+        };
+        assert_eq!(total_assets(&s), 10_000);
+        assert_eq!(utilization_bps(&s), 10_000);
     }
 
     #[test]

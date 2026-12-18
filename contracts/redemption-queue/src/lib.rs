@@ -142,7 +142,7 @@ impl RedemptionQueue {
     }
 
     /// After the settle deadline anyone can make the issuer bond pay the
-    /// quote instead. If the NAV went stale meanwhile, the NAV from when the
+    /// quote instead, whatever the issuer did to the queue's tTBILL. If the NAV went stale meanwhile, the NAV from when the
     /// claim was opened is used. The bond may pay less than the quote if it
     /// is short; the market then books the rest as a shortfall.
     pub fn force_settle(e: &Env, claim_id: u64) -> Result<i128, QueueError> {
@@ -165,8 +165,11 @@ impl RedemptionQueue {
         // the queue is the calling contract, so its auth for draw_bond is implicit
         let paid = registry.draw_bond(&queue, &c.asset, &quote, &c.market);
 
-        // the issuer paid through its bond, so the shares are redeemed too
-        Self::burn_collateral(e, &c);
+        // The issuer paid through its bond, so the shares are redeemed too.
+        // If the SAC refuses the burn (the issuer froze the queue's tTBILL or
+        // clawed it back), the bond still pays: force_settle must not depend
+        // on the issuer.
+        let _ = TokenClient::new(e, &c.asset).try_burn(&queue, &c.amount);
         Self::finish(e, &mut c, paid, nav, true);
         Ok(paid)
     }

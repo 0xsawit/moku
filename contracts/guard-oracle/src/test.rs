@@ -85,6 +85,7 @@ const ONE: i128 = 100_000_000_000_000;
 struct T<'a> {
     env: Env,
     oracle: GuardOracleClient<'a>,
+    owner: Address,
     issuer: Address,
     pub_a: Address,
     pub_b: Address,
@@ -188,6 +189,7 @@ fn setup<'a>() -> T<'a> {
     T {
         env,
         oracle,
+        owner,
         issuer,
         pub_a,
         pub_b,
@@ -280,10 +282,25 @@ fn publish_checks_publisher_and_timestamps() {
 }
 
 #[test]
-fn issuer_can_rotate_publisher() {
+fn issuer_can_rotate_its_nav_key() {
+    let t = setup();
+    let new_key = Address::generate(&t.env);
+    t.oracle.set_publisher(&t.tbill, &1, &new_key);
+    assert_eq!(t.env.auths()[0].0, t.issuer);
+    let now = t.env.ledger().timestamp();
+    assert_eq!(
+        t.oracle.try_publish(&t.issuer, &t.tbill, &1, &ONE, &now),
+        Err(Ok(OracleError::NotPublisher))
+    );
+    t.oracle.publish(&new_key, &t.tbill, &1, &ONE, &now);
+}
+
+#[test]
+fn only_the_owner_rotates_an_independent_publisher() {
     let t = setup();
     let new_key = Address::generate(&t.env);
     t.oracle.set_publisher(&t.tbill, &2, &new_key);
+    assert_eq!(t.env.auths()[0].0, t.owner);
     let now = t.env.ledger().timestamp();
     assert_eq!(
         t.oracle.try_publish(&t.pub_a, &t.tbill, &2, &ONE, &now),
@@ -317,6 +334,18 @@ fn deviant_feed_is_dropped() {
     let d = t.oracle.price_detail(&t.usdc);
     assert_eq!(status_of(&d, 3), SourceStatus::Deviant);
     assert_eq!(d.used, 2);
+}
+
+#[test]
+fn absurd_push_price_is_dropped_not_fatal() {
+    let t = setup();
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    publish_tbill(&t, ONE, i128::MAX / 2, ONE, MON_OPEN - HOUR);
+    assert_eq!(t.oracle.safe_price(&t.tbill).price, ONE);
+    assert_eq!(
+        status_of(&t.oracle.price_detail(&t.tbill), 2),
+        SourceStatus::Deviant
+    );
 }
 
 #[test]
@@ -408,7 +437,8 @@ fn closed_market_uses_nav_with_haircut() {
     // Friday 19:00 UTC NAV, read on Saturday (44 h later: > 26 h, < 96 h)
     let friday = SAT - 20 * HOUR;
     t.env.ledger().with_mut(|l| l.timestamp = friday);
-    publish_tbill(&t, ONE, 2 * ONE, 2 * ONE, friday); // mocks are ignored while closed
+    // mocks are ignored while closed, as long as the NAV stays within 2% of them
+    publish_tbill(&t, ONE, 101 * ONE / 100, 101 * ONE / 100, friday);
     t.env.ledger().with_mut(|l| l.timestamp = SAT);
     set_usdc(&t, ONE, 100_000_000, 100_000_000);
 
@@ -419,6 +449,26 @@ fn closed_market_uses_nav_with_haircut() {
     assert_eq!(d.used, 1);
     assert!(!d.market_open);
     assert_eq!(status_of(&d, 1), SourceStatus::Used);
+    assert_eq!(status_of(&d, 2), SourceStatus::Ignored);
+}
+
+#[test]
+fn nav_alone_must_stay_near_the_other_publishers() {
+    let t = setup();
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    publish_tbill(&t, ONE, ONE, ONE, MON_OPEN - HOUR);
+    t.oracle.set_force_closed(&t.tbill, &true);
+    // the issuer pushes a NAV 10x higher; the publishers' last prices say 1.00
+    t.oracle
+        .publish(&t.issuer, &t.tbill, &1, &(10 * ONE), &MON_OPEN);
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::NavDeviant))
+    );
+    assert_eq!(t.oracle.try_nav(&t.tbill), Err(Ok(OracleError::NavDeviant)));
+    let d = t.oracle.price_detail(&t.tbill);
+    assert_eq!(d.error, OracleError::NavDeviant as u32);
+    assert_eq!(status_of(&d, 1), SourceStatus::Deviant);
 }
 
 #[test]
@@ -453,7 +503,13 @@ fn issuer_force_closes_market() {
 #[test]
 fn nav_is_raw_usd() {
     let t = setup();
-    publish_tbill(&t, 1_041 * ONE / 1_000, ONE, ONE, MON_OPEN - HOUR);
+    publish_tbill(
+        &t,
+        1_041 * ONE / 1_000,
+        1_040 * ONE / 1_000,
+        1_040 * ONE / 1_000,
+        MON_OPEN - HOUR,
+    );
     assert_eq!(t.oracle.nav(&t.tbill).price, 104_100_000_000_000);
 }
 
@@ -467,6 +523,17 @@ fn unknown_asset() {
     );
     assert_eq!(t.oracle.lastprice(&other), None);
     assert!(t.oracle.try_price_detail(&other).is_err());
+}
+
+#[test]
+fn missing_quote_asset_shows_as_an_error() {
+    let t = setup();
+    publish_tbill(&t, ONE, ONE, ONE, MON_OPEN - HOUR);
+    t.oracle.remove_asset(&t.usdc);
+    let d = t.oracle.price_detail(&t.tbill);
+    assert_eq!(d.price, 0);
+    assert_eq!(d.error, OracleError::AssetNotSupported as u32);
+    assert_eq!(d.used, 3);
 }
 
 #[test]

@@ -31,4 +31,7 @@ pub enum MarketError {
     UnknownClaim = 22,
     NoDebt = 23,
     InvalidRateModel = 24,
+    /// The queue returned a claim id the market already holds a redemption
+    /// for (see issuer-registry `set_redemption_queue`).
+    ClaimIdTaken = 25,
 }
