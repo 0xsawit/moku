@@ -1,9 +1,10 @@
 /**
  * POST /api/faucet  { "address": "G…" }
  *
- * Serverless entry point (Vercel's api/ convention, Web Request/Response;
- * other hosts with the same signature work too). Set FAUCET_TBILL_ISSUER_SECRET
- * and FAUCET_USDC_ISSUER_SECRET in the host's environment.
+ * Serverless entry point in Vercel's api/ convention, using the Web-standard
+ * `fetch` export (Request in, Response out). Set FAUCET_TBILL_ISSUER_SECRET
+ * and FAUCET_USDC_ISSUER_SECRET in the host's environment. vite dev serves
+ * the same handler (see vite.config.ts).
  */
 import { FaucetError, runFaucet } from "../server/faucet"
 
@@ -13,7 +14,8 @@ const json = (body: unknown, status = 200) =>
 		headers: { "content-type": "application/json" },
 	})
 
-export async function POST(request: Request): Promise<Response> {
+const handle = async (request: Request): Promise<Response> => {
+	if (request.method !== "POST") return json({ error: "POST only" }, 405)
 	let address: unknown
 	try {
 		;({ address } = (await request.json()) as { address?: unknown })
@@ -29,3 +31,5 @@ export async function POST(request: Request): Promise<Response> {
 		return json({ error: "The faucet hit an unexpected error." }, 500)
 	}
 }
+
+export default { fetch: handle }

@@ -26,11 +26,11 @@ const devFaucet = (mode: string): Plugin => ({
 						return
 					}
 					try {
-						const { POST } = (await server.ssrLoadModule(
+						const faucet = (await server.ssrLoadModule(
 							"/api/faucet.ts",
 						)) as FaucetModule
 						Object.assign(process.env, env)
-						const response = await POST(
+						const response = await faucet.default.fetch(
 							new Request("http://localhost/api/faucet", {
 								method: "POST",
 								body,
