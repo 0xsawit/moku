@@ -3,7 +3,7 @@
  * Each one takes an optional size and inherits currentColor.
  */
 
-interface IconProps {
+export interface IconProps {
 	size?: number
 }
 
