@@ -1,0 +1,383 @@
+/*
+ * Shared building blocks of the glass design. Pages compose these; anything
+ * used by one page only lives in that page's CSS module.
+ */
+
+/* ---------- surfaces ---------- */
+
+.glass {
+	background: var(--glass-bg);
+	border: 1px solid var(--glass-border);
+	border-radius: 18px;
+	backdrop-filter: blur(22px) saturate(130%);
+	-webkit-backdrop-filter: blur(22px) saturate(130%);
+	box-shadow: var(--glass-shadow);
+}
+
+.inset {
+	background: var(--inset);
+	border: 1px solid rgba(var(--ov), 0.08);
+	border-radius: 12px;
+}
+
+.inset-gold {
+	background: rgba(227, 169, 43, 0.06);
+	border-color: rgba(227, 169, 43, 0.22);
+}
+
+.panel {
+	padding: 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.panel-table {
+	padding: 20px 0 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.panel-table > .panel-head {
+	padding: 0 20px;
+}
+
+.panel-head {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+}
+
+.panel-title {
+	font-size: 16px;
+	line-height: 24px;
+	font-weight: 500;
+}
+
+/* ---------- text ---------- */
+
+.mono {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+.num {
+	font-variant-numeric: tabular-nums;
+	font-weight: 400;
+	letter-spacing: -0.5px;
+}
+
+.dim {
+	color: var(--tx3);
+}
+
+.muted {
+	color: var(--tx2);
+}
+
+.cap {
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 400;
+	color: var(--tx3);
+}
+
+.small {
+	font-size: 13px;
+	line-height: 18px;
+}
+
+.ok {
+	color: var(--ok);
+}
+.warn {
+	color: var(--warn);
+}
+.bad {
+	color: var(--bad);
+}
+.info {
+	color: var(--info);
+}
+.gold {
+	color: var(--goldt);
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+/* ---------- badges ---------- */
+
+.badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 8px;
+	border-radius: 6px;
+	font-size: 12px;
+	line-height: 18px;
+	font-weight: 500;
+	white-space: nowrap;
+	background: rgba(var(--ov), 0.06);
+}
+
+.badge.dot::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.b-ok {
+	color: var(--ok);
+	background: rgba(76, 196, 150, 0.1);
+}
+.b-warn {
+	color: var(--warn);
+	background: rgba(232, 176, 79, 0.1);
+}
+.b-bad {
+	color: var(--bad);
+	background: rgba(240, 124, 114, 0.1);
+}
+.b-info {
+	color: var(--info);
+	background: rgba(143, 166, 232, 0.1);
+}
+.b-gold {
+	color: var(--goldt);
+	background: rgba(227, 169, 43, 0.1);
+}
+.b-dim {
+	color: var(--tx3);
+}
+
+/* ---------- buttons ---------- */
+
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 44px;
+	padding: 0 16px;
+	border-radius: 10px;
+	font: 500 14px/20px var(--font);
+	border: 1px solid rgba(var(--ov), 0.08);
+	background: rgba(var(--ov), 0.05);
+	color: var(--tx);
+	cursor: pointer;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+	background: rgba(var(--ov), 0.09);
+	color: var(--tx);
+}
+
+.btn:disabled {
+	cursor: not-allowed;
+	opacity: 0.5;
+}
+
+.btn-gold {
+	background: linear-gradient(180deg, #edb540, #dda024);
+	border-color: rgba(255, 215, 130, 0.5);
+	color: #0b1b3a;
+	box-shadow: 0 6px 18px -8px rgba(227, 169, 43, 0.55);
+}
+
+.btn-gold:hover:not(:disabled) {
+	background: #ebb847;
+	color: #0b1b3a;
+}
+
+.btn-danger {
+	background: rgba(255, 122, 110, 0.16);
+	border-color: rgba(255, 122, 110, 0.5);
+	color: var(--bad);
+}
+
+.btn-danger-outline {
+	color: var(--bad);
+	border-color: rgba(255, 122, 110, 0.4);
+}
+
+.btn-sm {
+	min-height: 32px;
+	padding: 0 10px;
+	font-size: 12px;
+}
+
+.btn-md {
+	min-height: 36px;
+	font-size: 13px;
+}
+
+.btn-lg {
+	width: 100%;
+	min-height: 52px;
+	font-weight: 600;
+}
+
+.btn-icon {
+	padding: 0 12px;
+}
+
+.btn-pill {
+	border-radius: 999px;
+}
+
+/* ---------- segmented control (tabs inside an inset) ---------- */
+
+.segmented {
+	display: flex;
+	gap: 4px;
+	padding: 4px;
+	border-radius: 12px;
+}
+
+.segmented button {
+	flex: 1;
+	min-height: 38px;
+	border: 0;
+	border-radius: 9px;
+	cursor: pointer;
+	font: 500 13px/18px var(--font);
+	background: transparent;
+	color: var(--tx2);
+}
+
+.segmented button[aria-selected="true"] {
+	background: rgba(var(--ov), 0.08);
+	color: var(--tx);
+}
+
+.segmented.compact button {
+	flex: none;
+	min-height: 32px;
+	padding: 0 12px;
+	font: 500 12px/16px var(--font-mono);
+}
+
+/* ---------- tables ---------- */
+
+.table-scroll {
+	overflow-x: auto;
+}
+
+.tbl {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.tbl th {
+	text-align: left;
+	padding: 10px 20px;
+	font-weight: 400;
+	font-size: 12px;
+	line-height: 16px;
+	color: var(--tx3);
+}
+
+.tbl td {
+	padding: 14px 20px;
+	border-top: 1px solid var(--line);
+}
+
+.tbl .r {
+	text-align: right;
+}
+
+.tbl .empty {
+	text-align: center;
+	color: var(--tx3);
+	font-size: 13px;
+}
+
+/* ---------- page layout ---------- */
+
+.page {
+	position: relative;
+	max-width: 1320px;
+	margin: 0 auto;
+	padding: 16px 32px 64px;
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+}
+
+.columns {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 20px;
+	align-items: flex-start;
+}
+
+.col-main {
+	flex: 999 1 560px;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+}
+
+.col-side {
+	flex: 1 1 340px;
+	max-width: 420px;
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+}
+
+.action-card {
+	padding: 18px;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+.divider {
+	flex: 1 1 100%;
+	height: 1px;
+	background: var(--line);
+}
+
+.vrule {
+	width: 1px;
+	align-self: stretch;
+	background: var(--line);
+}
+
+.footnote {
+	font-size: 12px;
+	line-height: 16px;
+	color: var(--tx3);
+	text-align: center;
+}
+
+@media (max-width: 640px) {
+	.page {
+		padding: 12px 16px 48px;
+	}
+	.col-side {
+		max-width: none;
+	}
+}
