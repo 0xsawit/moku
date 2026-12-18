@@ -102,7 +102,7 @@ fn aggregate_open(
             continue;
         }
         let p = r.price.unwrap();
-        if (p - first).abs() * BPS / first > cfg.max_deviation_bps as i128 {
+        if deviates(p, first, cfg.max_deviation_bps) {
             r.status = SourceStatus::Deviant;
             readings.set(i, r);
         } else {
@@ -181,26 +181,48 @@ fn nav_stale(now: u64, timestamp: u64) -> bool {
     sources::age(now, timestamp) > CLOSED_NAV_MAX_AGE_SECS
 }
 
-/// Median of a small slice (sorted in place). Even length: mean of the two
-/// middle values, rounded down.
+/// True when `price` is more than `max_bps` away from `reference` (> 0).
+/// Never overflows: a reading so far off that the distance can't even be
+/// scaled to bps counts as deviant, so one absurd price drops out of the
+/// median instead of reverting the whole read.
+fn deviates(price: i128, reference: i128, max_bps: u32) -> bool {
+    match price.abs_diff(reference).checked_mul(BPS as u128) {
+        Some(scaled) => scaled / reference as u128 > max_bps as u128,
+        None => true,
+    }
+}
+
+/// Median of a small slice of positive prices (sorted in place). Even
+/// length: mean of the two middle values, rounded down, computed without
+/// adding them so two huge readings can't overflow.
 fn median(values: &mut [i128]) -> i128 {
     values.sort_unstable();
     let n = values.len();
     if n % 2 == 1 {
         values[n / 2]
     } else {
-        (values[n / 2 - 1] + values[n / 2]) / 2
+        let (lo, hi) = (values[n / 2 - 1], values[n / 2]);
+        lo + (hi - lo) / 2
     }
 }
 
 #[cfg(test)]
 mod test {
-    use super::median;
+    use super::{deviates, median};
 
     #[test]
     fn median_odd_even() {
         assert_eq!(median(&mut [3, 1, 2]), 2);
         assert_eq!(median(&mut [4, 1, 3, 2]), 2); // (2 + 3) / 2 rounded down
         assert_eq!(median(&mut [7]), 7);
+        assert_eq!(median(&mut [i128::MAX, i128::MAX - 2]), i128::MAX - 1);
+    }
+
+    #[test]
+    fn deviation_never_overflows() {
+        assert!(!deviates(102, 100, 200)); // exactly 2%
+        assert!(deviates(103, 100, 200));
+        assert!(deviates(97, 100, 200));
+        assert!(deviates(i128::MAX, 100, 200));
     }
 }

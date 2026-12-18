@@ -320,6 +320,18 @@ fn deviant_feed_is_dropped() {
 }
 
 #[test]
+fn absurd_push_price_is_dropped_not_fatal() {
+    let t = setup();
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    publish_tbill(&t, ONE, i128::MAX / 2, ONE, MON_OPEN - HOUR);
+    assert_eq!(t.oracle.safe_price(&t.tbill).price, ONE);
+    assert_eq!(
+        status_of(&t.oracle.price_detail(&t.tbill), 2),
+        SourceStatus::Deviant
+    );
+}
+
+#[test]
 fn stale_feed_is_dropped_but_quorum_holds() {
     let t = setup();
     set_usdc(&t, ONE, 100_000_000, 100_000_000);
