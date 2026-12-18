@@ -64,6 +64,57 @@ The demo needs keys that can sign for the issuer, the publishers and the borrowe
 a machine without the `moku-*` keys it first runs `testnet:deploy` (about 4 minutes)
 and uses that fresh deployment.
 
+## Frontend
+
+`app/` is the Moku web app: a landing page plus the Borrow, Lend, Issuer, Liquidate and
+Oracle workspaces, all reading and writing the testnet contracts above.
+
+```bash
+npm install
+STELLAR_NETWORK=testnet stellar scaffold build   # testnet clients into app-lib/clients
+cd app && npx vite                               # http://localhost:5173
+```
+
+(`npm start` also runs `stellar scaffold watch`, which rebuilds and redeploys contracts.
+For the testnet app, generate the clients once and run Vite alone.)
+
+- **Look without a wallet:** add `?watch=G…` to any page to see that account read-only,
+  e.g. `/borrow?watch=GCYONZJCB5CQG2COMYFZROMEPGYIDWEWX74EB4JOTRQFK35GS6U2HJLZ` (alice) or
+  `/issuer?watch=GBEDFFM4VNCLCIZRIMVI6VDCWRYFX35WF22WCC7DF2236GYSFMBNYXCS` (the issuer).
+- **Try it with a fresh wallet:** Borrow and Lend show a "Get test tokens" card: test XLM
+  from Friendbot, the tTBILL and USDC trustlines (signed in your wallet), then the faucet
+  allowlists the wallet for tTBILL and sends 1,000 tTBILL and 5,000 tUSDC.
+
+### Faucet
+
+`app/api/faucet.ts` (logic in `app/server/faucet.ts`) signs with the tTBILL and tUSDC
+issuer keys. It reads them from the server environment; they never reach the browser.
+
+| Variable | Value |
+| --- | --- |
+| `FAUCET_TBILL_ISSUER_SECRET` | secret of `moku-issuer` (`stellar keys secret moku-issuer`) |
+| `FAUCET_USDC_ISSUER_SECRET` | secret of `moku-usdc` (`stellar keys secret moku-usdc`) |
+| `FAUCET_RPC_URL` | optional, defaults to `https://soroban-testnet.stellar.org` |
+
+For local dev, put them in `app/.env` (gitignored); `vite` serves the same handler at
+`/api/faucet`. Without them the endpoint answers 501 and the card says so.
+
+### Deploy to Vercel
+
+The generated clients aren't committed, so build where they exist and upload the output.
+Run from `app/` (the Vercel project root):
+
+```bash
+vercel link
+stellar keys secret moku-issuer | vercel env add FAUCET_TBILL_ISSUER_SECRET production
+stellar keys secret moku-usdc | vercel env add FAUCET_USDC_ISSUER_SECRET production
+vercel pull --yes --environment=production
+vercel build --prod && vercel deploy --prebuilt --prod
+```
+
+`app/vercel.json` sends every path except `/api/*` to `index.html`, so links like
+`/borrow` load the app.
+
 ## Demo scenarios
 
 `npm run demo` runs all three on testnet in about 7 minutes and prints every transaction
@@ -103,7 +154,7 @@ npm install                 # JS deps
 cargo test                  # contract unit tests
 stellar contract build      # build all contracts to Wasm
 stellar scaffold build      # start local network, deploy, generate TS clients
-npm start                   # watch contracts + run the Vite dev server
+npm start                   # watch contracts + run the Vite dev server (local network)
 ```
 
 ## Version notes
