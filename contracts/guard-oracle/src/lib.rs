@@ -103,14 +103,20 @@ impl GuardOracle {
         HoursSet { asset, hours }.publish(e);
     }
 
-    /// Replaces the publisher of a Push source (e.g. rotate the NAV key).
+    /// Replaces the publisher of a Push source. The asset admin (the issuer)
+    /// may rotate its own NAV key; the other publishers are there to check
+    /// the issuer, so only the owner may replace them.
     pub fn set_publisher(e: &Env, asset: Asset, source_id: u32, publisher: Address) {
         storage::bump_instance(e);
-        storage::asset_admin(e, &asset).require_auth();
         let mut cfg = storage::cfg(e, &asset);
         let Some((i, mut push)) = config::push_source(&cfg, source_id) else {
             panic_with_error!(e, OracleError::UnknownSource);
         };
+        if push.is_nav {
+            storage::asset_admin(e, &asset).require_auth();
+        } else {
+            ownable::enforce_owner_auth(e);
+        }
         push.publisher = publisher.clone();
         let mut src = cfg.sources.get_unchecked(i);
         src.kind = SourceKind::Push(push);

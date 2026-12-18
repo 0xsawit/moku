@@ -1,9 +1,9 @@
 # Moku contract interface spec
 
-Status: **v0.6 (2026-12-16)**. All four contracts are implemented: guard-oracle,
+Status: **v0.7 (2026-12-19)**. All four contracts are implemented: guard-oracle,
 issuer-registry and the borrow path (PR #4), then redemption-queue, the Dutch auction,
 the redemption fallback and `reconcile` (v0.5), then the fixes from the 2026-12-16
-audit (v0.6). Where the code differs from this text, see section 8. Decisions Harun made
+audit (v0.6) and the 2026-12-19 review (v0.7). Where the code differs from this text, see section 8. Decisions Harun made
 on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
@@ -199,7 +199,7 @@ fn remove_asset(e, asset: Asset);
 // --- asset admin (issuer) ---
 fn set_market_hours(e, asset: Asset, hours: MarketHours);       // asset_admin.require_auth()
 fn set_force_closed(e, asset: Asset, closed: bool);              // asset_admin.require_auth()
-fn set_publisher(e, asset: Asset, source_id: u32, publisher: Address);
+fn set_publisher(e, asset: Asset, source_id: u32, publisher: Address); // NAV: asset_admin; others: owner
 
 // --- publishers ---
 fn publish(e, publisher: Address, asset: Asset, source_id: u32, price: i128, timestamp: u64);
@@ -836,3 +836,11 @@ Differences between the code and the sections above, and why.
 Testnet setup (scripts/testnet/deploy.sh): tTBILL uses NYSE hours (Mon-Fri 13:30-20:00 UTC),
 so outside them the collateral is priced at NAV - 2% and the borrow limit for 1,000 tTBILL
 is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it works either way.
+
+### v0.7: fixes from the 2026-12-19 review
+
+| Where | Before | Now | Why |
+|---|---|---|---|
+| oracle deviation check and median | `\|p - median\| * 10_000` and `(a + b) / 2` | overflow-free: a reading too far off to measure counts as `Deviant`; even median is `lo + (hi - lo) / 2` | one absurd price overflowed and failed the whole `safe_price`, stopping borrows and liquidations |
+| oracle `price_detail` | panicked on any `AssetNotSupported` | panics only when the asset itself is unknown; a missing quote asset shows as `error` | the monitor view promises not to fail for a supported asset |
+| oracle `set_publisher` | asset admin, any Push source | asset admin only for the NAV source; the other publishers need the owner | the issuer could replace the publishers that are there to check its NAV |

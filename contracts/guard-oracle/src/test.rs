@@ -85,6 +85,7 @@ const ONE: i128 = 100_000_000_000_000;
 struct T<'a> {
     env: Env,
     oracle: GuardOracleClient<'a>,
+    owner: Address,
     issuer: Address,
     pub_a: Address,
     pub_b: Address,
@@ -188,6 +189,7 @@ fn setup<'a>() -> T<'a> {
     T {
         env,
         oracle,
+        owner,
         issuer,
         pub_a,
         pub_b,
@@ -280,10 +282,25 @@ fn publish_checks_publisher_and_timestamps() {
 }
 
 #[test]
-fn issuer_can_rotate_publisher() {
+fn issuer_can_rotate_its_nav_key() {
+    let t = setup();
+    let new_key = Address::generate(&t.env);
+    t.oracle.set_publisher(&t.tbill, &1, &new_key);
+    assert_eq!(t.env.auths()[0].0, t.issuer);
+    let now = t.env.ledger().timestamp();
+    assert_eq!(
+        t.oracle.try_publish(&t.issuer, &t.tbill, &1, &ONE, &now),
+        Err(Ok(OracleError::NotPublisher))
+    );
+    t.oracle.publish(&new_key, &t.tbill, &1, &ONE, &now);
+}
+
+#[test]
+fn only_the_owner_rotates_an_independent_publisher() {
     let t = setup();
     let new_key = Address::generate(&t.env);
     t.oracle.set_publisher(&t.tbill, &2, &new_key);
+    assert_eq!(t.env.auths()[0].0, t.owner);
     let now = t.env.ledger().timestamp();
     assert_eq!(
         t.oracle.try_publish(&t.pub_a, &t.tbill, &2, &ONE, &now),
