@@ -4,7 +4,7 @@ import BorrowPage from "./pages/borrow/BorrowPage"
 import IssuerPage from "./pages/issuer/IssuerPage"
 import LendPage from "./pages/lend/LendPage"
 import LiquidatePage from "./pages/liquidate/LiquidatePage"
-import Placeholder from "./pages/Placeholder"
+import OraclePage from "./pages/oracle/OraclePage"
 
 function App() {
 	return (
@@ -15,7 +15,7 @@ function App() {
 				<Route path="/lend" element={<LendPage />} />
 				<Route path="/issuer" element={<IssuerPage />} />
 				<Route path="/liquidate" element={<LiquidatePage />} />
-				<Route path="/oracle" element={<Placeholder title="Oracle" />} />
+				<Route path="/oracle" element={<OraclePage />} />
 			</Route>
 			<Route path="*" element={<Navigate to="/" replace />} />
 		</Routes>
