@@ -334,17 +334,17 @@ fn bond_ok(e, asset: Address) -> bool;                      // active && bond >=
 ```
 
 Param validation in `set_risk_params`: `max_ltv < liq_threshold <= 9500`,
-`close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window >= 60`,
-`redemption_fee <= 500`. One-way rules for the issuer (`ParamIncreaseNeedsAdmin`
+`close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window in 60..=86_400`,
+`redemption_fee <= 500`, `settle_deadline in 60..=2_592_000` (30 days). One-way rules for the issuer (`ParamIncreaseNeedsAdmin`
 otherwise; the other way goes through `admin_set_risk_params`, only_owner):
 
 - Decided 2026-12-15: `max_ltv_bps` and `liq_threshold_bps` may only go **down**,
   `min_bond` may only go **up**.
 - Decided 2026-12-16: `max_bonus_bps`, `redemption_fee_bps` and `settle_deadline_secs`
   may only go **down** (running auctions and claims read them live).
-
-`close_factor_bps`, `auction_window_secs` and `borrow_cap` stay issuer-set within the
-ranges above.
+- v0.7 (2026-12-19 review): `auction_window_secs` and `borrow_cap` may only go **down**,
+  `close_factor_bps` only **up** (otherwise the issuer could slow liquidations down or
+  lend more of the suppliers' cash against its token).
 
 ### Events
 
@@ -849,3 +849,4 @@ is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it wor
 | oracle `price_detail` | panicked on any `AssetNotSupported` | panics only when the asset itself is unknown; a missing quote asset shows as `error` | the monitor view promises not to fail for a supported asset |
 | oracle closed market and `nav()` | the NAV alone, any value | the NAV must stay within `max_deviation_bps` of the median of the other sources' latest readings, fresh or stale (`NavDeviant`, 10) | with `set_force_closed` or outside trading hours, and for redemption quotes, the issuer's NAV alone set the price |
 | oracle `set_publisher` | asset admin, any Push source | asset admin only for the NAV source; the other publishers need the owner | the issuer could replace the publishers that are there to check its NAV |
+| registry risk params | `auction_window_secs` and `settle_deadline_secs` had no upper bound; the issuer could freely change `auction_window_secs`, `close_factor_bps`, `borrow_cap` | windows capped at 1 day and 30 days; the issuer may only shorten the window, lower the cap and raise the close factor | `now + window` overflowed (`start_auction`, `force_settle` always failed), a very long window meant auctions never ended, and a higher cap or smaller close factor made the market riskier without the admin |

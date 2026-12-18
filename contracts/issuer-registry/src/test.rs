@@ -222,7 +222,7 @@ fn issuer_may_only_lower_bonus_fee_and_settle_deadline() {
     let raises: [fn(&mut RiskParams); 3] = [
         |p| p.max_bonus_bps = 2_000,
         |p| p.redemption_fee_bps = 500,
-        |p| p.settle_deadline_secs = 10 * 31_536_000,
+        |p| p.settle_deadline_secs = 7 * 86_400,
     ];
     for raise in raises {
         let mut p = lower.clone();
@@ -233,6 +233,46 @@ fn issuer_may_only_lower_bonus_fee_and_settle_deadline() {
         s.registry.admin_set_risk_params(&s.tbill, &lower);
     }
     assert_eq!(s.registry.risk_params(&s.tbill), lower);
+}
+
+/// Review 2026-12-19: a longer auction, a smaller close factor or a higher
+/// borrow cap makes the market riskier, so only the admin may move them
+/// that way; and no one may set a window long enough to never end.
+#[test]
+fn issuer_cannot_slow_liquidations_or_raise_the_cap() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    let mut safer = demo_params();
+    safer.auction_window_secs = 60;
+    safer.close_factor_bps = 10_000;
+    safer.borrow_cap = 5_000 * UNIT;
+    s.registry.set_risk_params(&s.tbill, &safer);
+
+    let riskier: [fn(&mut RiskParams); 3] = [
+        |p| p.auction_window_secs = 120,
+        |p| p.close_factor_bps = 5_000,
+        |p| p.borrow_cap = 10_000 * UNIT,
+    ];
+    for risk in riskier {
+        let mut p = safer.clone();
+        risk(&mut p);
+        let res = s.registry.try_set_risk_params(&s.tbill, &p);
+        assert_eq!(res, Err(Ok(RegistryError::ParamIncreaseNeedsAdmin)));
+        s.registry.admin_set_risk_params(&s.tbill, &p);
+        s.registry.admin_set_risk_params(&s.tbill, &safer);
+    }
+
+    let endless: [fn(&mut RiskParams); 2] = [
+        |p| p.auction_window_secs = u64::MAX,
+        |p| p.settle_deadline_secs = u64::MAX,
+    ];
+    for endless in endless {
+        let mut p = safer.clone();
+        endless(&mut p);
+        let res = s.registry.try_admin_set_risk_params(&s.tbill, &p);
+        assert_eq!(res, Err(Ok(RegistryError::InvalidParams)));
+    }
 }
 
 #[test]
