@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom"
 import { AppLayout } from "./components/shell/AppLayout"
+import BorrowPage from "./pages/borrow/BorrowPage"
 import Placeholder from "./pages/Placeholder"
 
 function App() {
@@ -7,7 +8,7 @@ function App() {
 		<Routes>
 			<Route element={<AppLayout />}>
 				<Route path="/" element={<Navigate to="/borrow" replace />} />
-				<Route path="/borrow" element={<Placeholder title="Borrow" />} />
+				<Route path="/borrow" element={<BorrowPage />} />
 				<Route path="/lend" element={<Placeholder title="Lend" />} />
 				<Route path="/issuer" element={<Placeholder title="Issuer" />} />
 				<Route path="/liquidate" element={<Placeholder title="Liquidate" />} />

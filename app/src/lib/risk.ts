@@ -54,20 +54,39 @@ export const viewPosition = (p: RiskInputs): PositionView => {
 }
 
 /**
- * The most collateral that can leave while the health factor stays >= 1
- * (what `withdraw_collateral` allows).
+ * The most collateral that can leave while `debt` stays within `limitBps` of
+ * the remaining collateral's value. With the liquidation threshold that is
+ * what `withdraw_collateral` allows (health factor >= 1); the UI offers the
+ * max LTV instead, so a withdrawal never leaves a position over its limit.
  */
-export const freeCollateral = (p: RiskInputs): bigint => {
+export const freeCollateral = (
+	p: RiskInputs,
+	limitBps: number = p.liqThresholdBps,
+): bigint => {
 	if (p.debt === 0n) return p.collateral
 	if (p.price === 0n) return 0n
-	// collateral * price * threshold >= debt * 1e14 * 1e4
-	const needed =
-		(p.debt * PRICE_SCALE * BPS + p.price * BigInt(p.liqThresholdBps) - 1n) /
-		(p.price * BigInt(p.liqThresholdBps))
+	// collateral * price * limit >= debt * 1e14 * 1e4, rounded up
+	const scale = p.price * BigInt(limitBps)
+	const needed = (p.debt * PRICE_SCALE * BPS + scale - 1n) / scale
 	return p.collateral > needed ? p.collateral - needed : 0n
 }
 
 export type HealthTone = "ok" | "warn" | "bad" | "none"
+
+/** Words for a health factor band. */
+export const HEALTH_LABEL: Record<HealthTone, string> = {
+	ok: "Safe",
+	warn: "At risk",
+	bad: "Liquidatable",
+	none: "No debt",
+}
+
+export const HEALTH_COLOR: Record<HealthTone, string> = {
+	ok: "var(--ok)",
+	warn: "var(--warn)",
+	bad: "var(--bad)",
+	none: "var(--tx3)",
+}
 
 /** Colour band for a health factor: below 1 liquidatable, below 1.15 close. */
 export const healthTone = (hf: bigint): HealthTone => {

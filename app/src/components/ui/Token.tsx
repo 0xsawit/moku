@@ -57,3 +57,20 @@ export const AddressChip = ({
 		</span>
 	)
 }
+
+/** Token icon with its name and a one-line note ("Wallet 2,500.00"). */
+export const TokenLine = ({
+	token,
+	note,
+}: {
+	token: TokenSymbol
+	note?: React.ReactNode
+}) => (
+	<div className={styles.tokenLine}>
+		<TokenIcon token={token} />
+		<div className={styles.tokenLineText}>
+			<span className={styles.tokenLineName}>{token}</span>
+			{note && <span className="mono small gold">{note}</span>}
+		</div>
+	</div>
+)
