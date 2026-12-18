@@ -10,8 +10,6 @@ use soroban_sdk::{
     testutils::Ledger, vec,
 };
 
-// ---------------------------------------------------------------- mock feeds
-
 #[contract]
 pub struct MockSep40;
 
@@ -75,8 +73,6 @@ impl MockChainlink {
         })
     }
 }
-
-// ---------------------------------------------------------------- fixture
 
 /// Monday 2026-12-14 15:00 UTC: US market open.
 const MON_OPEN: u64 = 1_797_206_400 + 54_000;
@@ -221,8 +217,6 @@ fn status_of(d: &PriceDetail, id: u32) -> SourceStatus {
     d.readings.iter().find(|r| r.id == id).unwrap().status
 }
 
-// ---------------------------------------------------------------- config
-
 #[test]
 fn set_asset_rejects_bad_configs() {
     let t = setup();
@@ -298,8 +292,6 @@ fn issuer_can_rotate_publisher() {
     t.oracle.publish(&new_key, &t.tbill, &2, &ONE, &now);
 }
 
-// ---------------------------------------------------------------- USDC median
-
 #[test]
 fn usdc_median_of_three_feeds() {
     let t = setup();
@@ -357,8 +349,6 @@ fn quorum_not_met_refuses_price() {
     assert_eq!(status_of(&d, 2), SourceStatus::Failed);
     assert_eq!(status_of(&d, 3), SourceStatus::Missing);
 }
-
-// ---------------------------------------------------------------- tTBILL
 
 #[test]
 fn tbill_open_market_priced_in_usdc() {

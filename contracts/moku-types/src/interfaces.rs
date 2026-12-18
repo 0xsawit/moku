@@ -1,17 +1,6 @@
-//! Cross-contract interfaces (like Solidity `interface IGuardOracle { ... }`).
-//!
-//! `#[contractclient]` turns each trait into a client struct
-//! (`OracleClient`, `RegistryClient`) that other contracts use to call the
-//! deployed contract by address. The contract crates implement functions with
-//! the same names and argument types, so the two stay in sync through this
-//! file. Every client also has `try_*` variants that return a `Result`
-//! instead of trapping, used where one failing call must not revert the caller.
-
 use soroban_sdk::{Address, Env, contractclient, contracterror};
 
 use crate::types::{Asset, IssuerInfo, PriceData, RiskParams};
-
-// ---------------------------------------------------------------- oracle
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -37,8 +26,6 @@ pub trait OracleInterface {
     fn nav(env: Env, asset: Asset) -> Result<PriceData, OracleError>;
     fn is_market_open(env: Env, asset: Asset) -> bool;
 }
-
-// ---------------------------------------------------------------- registry
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -74,8 +61,6 @@ pub trait RegistryInterface {
     fn draw_bond(env: Env, caller: Address, asset: Address, amount: i128, to: Address) -> i128;
 }
 
-// ---------------------------------------------------------------- redemption queue
-
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -103,8 +88,6 @@ pub trait QueueInterface {
         amount: i128,
     ) -> Result<u64, QueueError>;
 }
-
-// ---------------------------------------------------------------- credit market
 
 /// The callback redemption-queue makes into credit-market once a claim is
 /// paid (by the issuer, or from the bond after the deadline). The queue has

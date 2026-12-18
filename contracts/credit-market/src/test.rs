@@ -238,8 +238,6 @@ fn err<T>(e: MarketError) -> Result<T, Result<MarketError, soroban_sdk::InvokeEr
     Err(Ok(e))
 }
 
-// ---------------------------------------------------------------- supply
-
 #[test]
 fn first_supply_mints_shares_minus_dead_shares() {
     let t = setup();
@@ -253,8 +251,6 @@ fn first_supply_mints_shares_minus_dead_shares() {
     );
     assert_eq!(t.market.decimals(), 7);
 }
-
-// ---------------------------------------------------------------- the milestone
 
 #[test]
 fn deposit_and_borrow_700_gives_hf_1_14() {
@@ -330,8 +326,6 @@ fn collateral_is_valued_in_usdc() {
     t.market.borrow(&t.borrower, &(714 * UNIT));
     assert_eq!(t.market.account(&t.borrower).debt, 714 * UNIT);
 }
-
-// ---------------------------------------------------------------- interest
 
 #[test]
 fn interest_accrues_to_suppliers_and_reserves() {
@@ -412,8 +406,6 @@ fn partial_repay_by_third_party() {
     );
 }
 
-// ---------------------------------------------------------------- collateral
-
 #[test]
 fn withdraw_collateral_keeps_hf_above_one() {
     let t = setup();
@@ -427,8 +419,6 @@ fn withdraw_collateral_keeps_hf_above_one() {
     t.market.withdraw_collateral(&t.borrower, &(125 * UNIT));
     assert_eq!(t.market.account(&t.borrower).health_factor, 10_000_000);
 }
-
-// ---------------------------------------------------------------- circuit breaker
 
 #[test]
 fn issuer_freezes_position_but_repay_still_works() {
@@ -556,8 +546,6 @@ fn admin_functions_need_owner() {
     t.env.set_auths(&[]);
     t.market.set_paused(&true);
 }
-
-// ---------------------------------------------------------------- liquidation: Dutch auction
 
 /// Deposit 1_000 tTBILL, borrow `debt`, then the NAV (and both mock
 /// publishers) move to `nav`, as the demo does.
@@ -766,8 +754,6 @@ fn frozen_or_unpriced_positions_are_not_auctioned() {
     );
 }
 
-// ---------------------------------------------------------------- redemption fallback
-
 /// Unhealthy position, auction started, window over with no bids.
 /// Returns (claim id, frozen debt).
 fn expire_unsold(t: &T, nav: i128) -> (u64, i128) {
@@ -919,8 +905,6 @@ fn only_the_claims_queue_can_settle_it() {
             .is_err()
     );
 }
-
-// ---------------------------------------------------------------- clawback reconcile
 
 #[test]
 fn clawback_reconcile_repays_the_debt_from_the_bond() {

@@ -1,6 +1,7 @@
-//! Storage layout. mkUSDC balances / supply live in OZ `stellar-tokens` keys.
+//! mkUSDC balances / supply live in OZ `stellar-tokens` keys, not here.
 
-use moku_types::{INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSISTENT_BUMP, PERSISTENT_THRESHOLD};
+pub use moku_types::storage::bump_instance;
+use moku_types::storage::{get_persistent, set_persistent};
 use soroban_sdk::{Address, Env, contracttype};
 
 use crate::types::{Auction, Config, MarketState, Position, RateModel, Redemption};
@@ -8,28 +9,17 @@ use crate::types::{Auction, Config, MarketState, Position, RateModel, Redemption
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
-    /// instance: Config
     Config,
-    /// instance: RateModel
     Rate,
-    /// instance: MarketState
     State,
-    /// instance: bool
     Paused,
-    /// persistent: Position
     Position(Address),
-    /// persistent: Auction, while a borrower's auction runs
+    /// While a borrower's auction runs.
     Auction(Address),
-    /// persistent: Redemption, per claim id until the queue pays
+    /// Per claim id, until the queue pays.
     Redemption(u64),
-    /// persistent: i128 tUSDC owed to a borrower whose surplus transfer failed
+    /// tUSDC owed to a borrower whose surplus transfer failed.
     Unclaimed(Address),
-}
-
-pub fn bump_instance(e: &Env) {
-    e.storage()
-        .instance()
-        .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 }
 
 pub fn config(e: &Env) -> Config {
@@ -68,48 +58,11 @@ pub fn set_paused(e: &Env, paused: bool) {
 }
 
 pub fn position(e: &Env, who: &Address) -> Position {
-    let key = DataKey::Position(who.clone());
-    match e.storage().persistent().get(&key) {
-        Some(p) => {
-            e.storage()
-                .persistent()
-                .extend_ttl(&key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
-            p
-        }
-        None => Position::empty(),
-    }
+    get_persistent(e, &DataKey::Position(who.clone())).unwrap_or_else(Position::empty)
 }
 
 pub fn set_position(e: &Env, who: &Address, p: &Position) {
-    let key = DataKey::Position(who.clone());
-    e.storage().persistent().set(&key, p);
-    e.storage()
-        .persistent()
-        .extend_ttl(&key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
-}
-
-fn get_persistent<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(
-    e: &Env,
-    key: &DataKey,
-) -> Option<V> {
-    let value = e.storage().persistent().get::<DataKey, V>(key);
-    if value.is_some() {
-        e.storage()
-            .persistent()
-            .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
-    }
-    value
-}
-
-fn set_persistent<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(
-    e: &Env,
-    key: &DataKey,
-    value: &V,
-) {
-    e.storage().persistent().set(key, value);
-    e.storage()
-        .persistent()
-        .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
+    set_persistent(e, &DataKey::Position(who.clone()), p);
 }
 
 pub fn auction(e: &Env, borrower: &Address) -> Option<Auction> {

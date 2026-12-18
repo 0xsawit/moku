@@ -1,8 +1,7 @@
 //! Fixed-point helpers. All inputs are expected to be non-negative.
 //!
 //! Rounding rule for the whole protocol: always round **against the user**
-//! (debt rounds up, collateral value and shares out round down). The two
-//! helpers below make that choice explicit at every call site.
+//! (debt rounds up, collateral value and shares out round down).
 //!
 //! Overflow panics (the release profile keeps `overflow-checks = true`), so a
 //! bad input reverts the transaction instead of wrapping silently.

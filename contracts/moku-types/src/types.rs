@@ -1,5 +1,3 @@
-//! Data types shared between contracts (docs/contracts-spec.md section 1).
-//!
 //! `#[contracttype]` types are encoded **by name** on chain, so `Asset` and
 //! `PriceData` must keep exactly these names and fields to stay SEP-40
 //! compatible (Reflector uses the same definitions).

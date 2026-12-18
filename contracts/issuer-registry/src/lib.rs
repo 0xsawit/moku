@@ -37,8 +37,6 @@ impl IssuerRegistry {
         storage::set_bond_token(e, &bond_token);
     }
 
-    // ------------------------------------------------------------ admin
-
     /// Which credit-market may draw this asset's bond.
     #[only_owner]
     pub fn set_market(e: &Env, asset: Address, market: Address) {
@@ -55,8 +53,7 @@ impl IssuerRegistry {
     pub fn set_redemption_queue(e: &Env, asset: Address, queue: Address) {
         storage::bump_instance(e);
         storage::set_queue(e, &asset, &queue);
-        if storage::has_issuer(e, &asset) {
-            let mut info = storage::issuer(e, &asset);
+        if let Some(mut info) = storage::try_issuer(e, &asset) {
             info.redemption_queue = queue.clone();
             storage::set_issuer(e, &asset, &info);
         }
@@ -90,8 +87,6 @@ impl IssuerRegistry {
         Ok(())
     }
 
-    // ------------------------------------------------------------ issuer
-
     /// Registers the issuer of `asset` and takes its first bond.
     ///
     /// `issuer` must be the SAC admin of `asset` (by default the classic
@@ -116,7 +111,7 @@ impl IssuerRegistry {
         if StellarAssetClient::new(e, &asset).admin() != issuer {
             return Err(RegistryError::NotAssetIssuer);
         }
-        if storage::queue(e, &asset) != Some(redemption_queue.clone()) {
+        if storage::queue(e, &asset).as_ref() != Some(&redemption_queue) {
             return Err(RegistryError::QueueNotApproved);
         }
         params::validate_ranges(&params)?;
@@ -162,8 +157,7 @@ impl IssuerRegistry {
         params: RiskParams,
     ) -> Result<(), RegistryError> {
         storage::bump_instance(e);
-        let info = storage::issuer(e, &asset);
-        info.issuer.require_auth();
+        Self::require_issuer(e, &asset);
 
         params::validate_ranges(&params)?;
         params::check_issuer_change(&storage::params(e, &asset), &params)?;
@@ -175,8 +169,7 @@ impl IssuerRegistry {
     /// Issuer tops up its bond.
     pub fn post_bond(e: &Env, asset: Address, amount: i128) -> Result<(), RegistryError> {
         storage::bump_instance(e);
-        let info = storage::issuer(e, &asset);
-        info.issuer.require_auth();
+        let info = Self::require_issuer(e, &asset);
         if amount <= 0 {
             return Err(RegistryError::InvalidAmount);
         }
@@ -200,8 +193,7 @@ impl IssuerRegistry {
     /// Issuer takes back bond above `min_bond`.
     pub fn withdraw_bond(e: &Env, asset: Address, amount: i128) -> Result<(), RegistryError> {
         storage::bump_instance(e);
-        let info = storage::issuer(e, &asset);
-        info.issuer.require_auth();
+        let info = Self::require_issuer(e, &asset);
         if amount <= 0 {
             return Err(RegistryError::InvalidAmount);
         }
@@ -228,7 +220,7 @@ impl IssuerRegistry {
     /// Issuer adds or removes a liquidator allowed to bid in auctions.
     pub fn set_liquidator(e: &Env, asset: Address, who: Address, allowed: bool) {
         storage::bump_instance(e);
-        storage::issuer(e, &asset).issuer.require_auth();
+        Self::require_issuer(e, &asset);
         storage::set_liquidator(e, &asset, &who, allowed);
         LiquidatorSet {
             asset,
@@ -237,8 +229,6 @@ impl IssuerRegistry {
         }
         .publish(e);
     }
-
-    // ------------------------------------------------------------ market / queue
 
     /// Pays `min(amount, bond)` tUSDC to `to` and returns what was paid.
     ///
@@ -257,12 +247,12 @@ impl IssuerRegistry {
         storage::bump_instance(e);
         storage::issuer(e, &asset); // must be registered
         let market = storage::market(e, &asset);
-        let is_market = market == Some(caller.clone());
-        let is_queue = storage::queue(e, &asset) == Some(caller);
+        let is_market = market.as_ref() == Some(&caller);
+        let is_queue = storage::queue(e, &asset).as_ref() == Some(&caller);
         if !is_market && !is_queue {
             return Err(RegistryError::NotMarket);
         }
-        if market != Some(to.clone()) {
+        if market.as_ref() != Some(&to) {
             return Err(RegistryError::RecipientNotMarket);
         }
         if amount < 0 {
@@ -290,8 +280,6 @@ impl IssuerRegistry {
         .publish(e);
         Ok(paid)
     }
-
-    // ------------------------------------------------------------ views
 
     pub fn bond_token(e: &Env) -> Address {
         storage::bond_token(e)
@@ -324,16 +312,20 @@ impl IssuerRegistry {
     /// True when the issuer is registered, active and its bond covers
     /// `min_bond`. credit-market requires this for new collateral and borrows.
     pub fn bond_ok(e: &Env, asset: Address) -> bool {
-        if !storage::has_issuer(e, &asset) {
-            return false;
-        }
-        let info = storage::issuer(e, &asset);
-        let params = storage::params(e, &asset);
-        info.active && storage::bond(e, &asset) >= params.min_bond
+        storage::try_issuer(e, &asset).is_some_and(|info| {
+            info.active && storage::bond(e, &asset) >= storage::params(e, &asset).min_bond
+        })
     }
 }
 
-/// Exposes get_owner, transfer_ownership, accept_ownership, renounce_ownership.
+impl IssuerRegistry {
+    fn require_issuer(e: &Env, asset: &Address) -> IssuerInfo {
+        let info = storage::issuer(e, asset);
+        info.issuer.require_auth();
+        info
+    }
+}
+
 #[contractimpl(contracttrait)]
 impl Ownable for IssuerRegistry {}
 

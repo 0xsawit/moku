@@ -1,5 +1,3 @@
-//! Events. Topic 0 is the snake_case struct name.
-
 use moku_types::Asset;
 use soroban_sdk::{Address, contractevent};
 
