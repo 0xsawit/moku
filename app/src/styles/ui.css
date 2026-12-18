@@ -381,3 +381,22 @@
 		max-width: none;
 	}
 }
+
+/* Landing mosaic columns (keyframe names come from the Landing design) */
+@keyframes mk-up {
+	from {
+		transform: translateY(0);
+	}
+	to {
+		transform: translateY(-50%);
+	}
+}
+
+@keyframes mk-down {
+	from {
+		transform: translateY(-50%);
+	}
+	to {
+		transform: translateY(0);
+	}
+}
