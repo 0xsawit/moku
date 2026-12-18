@@ -25,7 +25,7 @@ export interface ContractTx<T> {
  * transaction at a time; `pending` names the one in flight.
  */
 export const useTx = () => {
-	const { address, signTransaction } = useWallet()
+	const { address, signTransaction, watching } = useWallet()
 	const { addNotification } = useNotification()
 	const queryClient = useQueryClient()
 	const [pending, setPending] = useState<string>()
@@ -39,8 +39,10 @@ export const useTx = () => {
 				sign: SignTransaction,
 			) => Promise<{ value: T; hash: string }>,
 		): Promise<TxOutcome<T>> => {
-			if (!address) {
-				const error = "Connect a wallet first."
+			if (!address || watching) {
+				const error = watching
+					? "You're watching this account. Connect a wallet to sign."
+					: "Connect a wallet first."
 				addNotification(error, "warning")
 				return { ok: false, error }
 			}
@@ -64,7 +66,7 @@ export const useTx = () => {
 				setPending(undefined)
 			}
 		},
-		[address, signTransaction, addNotification, queryClient],
+		[address, watching, signTransaction, addNotification, queryClient],
 	)
 
 	/** A contract call built with clients whose source account is the wallet. */
@@ -76,5 +78,12 @@ export const useTx = () => {
 		[track],
 	)
 
-	return { address, pending, busy: pending !== undefined, run, track }
+	return {
+		address,
+		watching,
+		pending,
+		busy: pending !== undefined,
+		run,
+		track,
+	}
 }

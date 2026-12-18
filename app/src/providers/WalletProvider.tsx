@@ -1,74 +1,37 @@
-import {
-	fetchBalances,
-	type MappedBalances,
-	onWalletChange,
-	signTransaction,
-} from "@stellar-scaffold/app-lib"
-import { createContext, useCallback, useEffect, useMemo, useState } from "react"
-
-/**
- * A good-enough implementation of deepEqual.
- *
- * Used in this file to compare MappedBalances.
- *
- * Should maybe add & use a new dependency instead, if needed elsewhere.
- */
-function deepEqual<T>(a: T, b: T): boolean {
-	if (a === b) {
-		return true
-	}
-
-	const bothAreObjects =
-		a && b && typeof a === "object" && typeof b === "object"
-
-	return Boolean(
-		bothAreObjects &&
-		Object.keys(a).length === Object.keys(b).length &&
-		Object.entries(a).every(([k, v]) => deepEqual(v, b[k as keyof T])),
-	)
-}
+import { StrKey } from "@stellar/stellar-sdk"
+import { onWalletChange, signTransaction } from "@stellar-scaffold/app-lib"
+import { createContext, useEffect, useMemo, useState } from "react"
 
 export interface WalletContextType {
+	/** The connected wallet, or the watched account in watch mode */
 	address?: string
-	balances: MappedBalances
+	/** Read-only: `?watch=G…` shows that account without a wallet */
+	watching: boolean
 	isPending: boolean
 	networkPassphrase?: string
 	signTransaction: typeof signTransaction
-	updateBalances: () => Promise<void>
 }
 
-export const WalletContext = // @ts-ignore
-	createContext<WalletContextType>({
-		isPending: true,
-		balances: {},
-		updateBalances: async () => {},
-		signTransaction,
-	})
+export const WalletContext = createContext<WalletContextType>({
+	isPending: true,
+	watching: false,
+	signTransaction,
+})
+
+/**
+ * `?watch=G…` opens the app as that account, read-only, so anyone can look
+ * at a demo position without a wallet. A connected wallet always wins.
+ */
+const watchedAddress = (): string | undefined => {
+	const watch = new URLSearchParams(window.location.search).get("watch")
+	return watch && StrKey.isValidEd25519PublicKey(watch) ? watch : undefined
+}
 
 export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
-	const [balances, setBalances] = useState<MappedBalances>({})
 	const [address, setAddress] = useState<string>()
 	const [networkPassphrase, setNetworkPassphrase] = useState<string>()
 	const [isPending, setIsPending] = useState(true)
-
-	const updateBalances = useCallback(async () => {
-		if (!address) {
-			setBalances({})
-			return
-		}
-
-		const newBalances = await fetchBalances(address)
-		setBalances((prev) => {
-			if (deepEqual(newBalances, prev)) return prev
-			return newBalances
-		})
-	}, [address])
-
-	// Refetch on address change (via `updateBalances`' identity) and on network
-	// change — the same address holds different balances per network.
-	useEffect(() => {
-		void updateBalances()
-	}, [updateBalances, networkPassphrase])
+	const [watch] = useState(watchedAddress)
 
 	// Subscribe to wallet state. Gets values immediately and on every subsequent
 	// change: connect, disconnect, and the wallet switching networks.
@@ -77,20 +40,18 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 			setAddress(state.address)
 			setNetworkPassphrase(state.networkPassphrase)
 			setIsPending(false)
-			if (!state.address) setBalances({})
 		})
 	}, [])
 
 	const contextValue = useMemo(
 		() => ({
-			address,
+			address: address ?? watch,
+			watching: !address && Boolean(watch),
 			networkPassphrase,
-			balances,
-			updateBalances,
 			isPending,
 			signTransaction,
 		}),
-		[address, networkPassphrase, balances, updateBalances, isPending],
+		[address, watch, networkPassphrase, isPending],
 	)
 
 	return <WalletContext value={contextValue}>{children}</WalletContext>

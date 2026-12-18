@@ -73,17 +73,30 @@ const AccessBadge = ({ address }: { address: string }) => {
 }
 
 const WalletControl = () => {
-	const { address, isPending, networkPassphrase } = useWallet()
-	if (!address) {
+	const { address, isPending, networkPassphrase, watching } = useWallet()
+	const connect = (
+		<button
+			type="button"
+			className="btn btn-gold"
+			onClick={() => void connectWallet()}
+			disabled={isPending}
+		>
+			{isPending ? "Loading…" : "Connect wallet"}
+		</button>
+	)
+	if (!address) return connect
+	if (watching) {
 		return (
-			<button
-				type="button"
-				className="btn btn-gold"
-				onClick={() => void connectWallet()}
-				disabled={isPending}
-			>
-				{isPending ? "Loading…" : "Connect wallet"}
-			</button>
+			<>
+				<span
+					className="badge b-info"
+					title={`Read-only view of ${address}. Connect a wallet to sign.`}
+				>
+					Watching {shortAddr(address)}
+				</span>
+				<AccessBadge address={address} />
+				{connect}
+			</>
 		)
 	}
 	const network = networkStatus(address, networkPassphrase)
