@@ -482,6 +482,17 @@ fn unknown_asset() {
 }
 
 #[test]
+fn missing_quote_asset_shows_as_an_error() {
+    let t = setup();
+    publish_tbill(&t, ONE, ONE, ONE, MON_OPEN - HOUR);
+    t.oracle.remove_asset(&t.usdc);
+    let d = t.oracle.price_detail(&t.tbill);
+    assert_eq!(d.price, 0);
+    assert_eq!(d.error, OracleError::AssetNotSupported as u32);
+    assert_eq!(d.used, 3);
+}
+
+#[test]
 #[should_panic]
 fn set_asset_needs_owner() {
     let t = setup();

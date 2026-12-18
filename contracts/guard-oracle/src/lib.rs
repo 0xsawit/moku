@@ -179,12 +179,10 @@ impl GuardOracle {
     /// Everything behind a price, for the Oracle monitor. Never fails for a
     /// supported asset: a refused price shows as `price = 0` plus `error`.
     pub fn price_detail(e: &Env, asset: Asset) -> PriceDetail {
+        storage::cfg(e, &asset); // must exist; a missing quote asset is reported below
         let eval = price::evaluate(e, &asset);
         let (price, timestamp, error) = match eval.result {
             Ok(p) => (p.price, p.timestamp, 0),
-            Err(OracleError::AssetNotSupported) => {
-                panic_with_error!(e, OracleError::AssetNotSupported)
-            }
             Err(err) => (0, 0, err as u32),
         };
         PriceDetail {
