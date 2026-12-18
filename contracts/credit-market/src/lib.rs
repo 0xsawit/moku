@@ -408,9 +408,11 @@ impl CreditMarket {
     /// was taken, so the shortfall is attributed to a **frozen** borrower:
     /// frozen in the market or deauthorized on the tTBILL SAC.
     /// `taken = min(shortfall, collateral)`.
-    /// The issuer bond then repays the borrower's whole debt; what the bond
-    /// can't cover is bad debt. Collateral left over stays with the borrower
-    /// (they can withdraw it once unfrozen). Returns the tTBILL taken.
+    /// The issuer bond then repays the part of the debt that `taken` backed,
+    /// `debt * taken / collateral` (so the position keeps its LTV); what the
+    /// bond can't cover is bad debt. The rest of the debt and collateral stays
+    /// with the borrower and moves normally once unfrozen. Returns the tTBILL
+    /// taken.
     pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
@@ -430,18 +432,26 @@ impl CreditMarket {
         if taken <= 0 {
             return Err(MarketError::NoShortfall);
         }
-        pos.collateral -= taken;
-        s.booked_collateral -= taken;
         if pos.status == PositionStatus::InAuction {
             storage::remove_auction(e, &borrower);
         }
 
-        // the issuer took the collateral, so its bond repays the debt
+        // The issuer took the collateral, so its bond repays the debt that
+        // collateral backed: its share of the debt shares, rounded down
+        // (against the borrower), or all of them when nothing is left.
         let debt = health::debt(&pos, &s);
-        s.total_debt_shares -= pos.debt_shares;
-        pos.debt_shares = 0;
-        let covered = if debt > 0 {
-            Self::cover_from_bond(e, &cfg, &borrower, debt)
+        let cleared = if taken == pos.collateral {
+            pos.debt_shares
+        } else {
+            mul_div_floor(pos.debt_shares, taken, pos.collateral)
+        };
+        pos.collateral -= taken;
+        s.booked_collateral -= taken;
+        pos.debt_shares -= cleared;
+        s.total_debt_shares -= cleared;
+        let repaid = debt - health::debt(&pos, &s);
+        let covered = if repaid > 0 {
+            Self::cover_from_bond(e, &cfg, &borrower, repaid)
         } else {
             0
         };

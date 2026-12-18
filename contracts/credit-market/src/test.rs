@@ -972,7 +972,7 @@ fn reconcile_needs_a_frozen_borrower() {
 }
 
 #[test]
-fn partial_clawback_leaves_the_rest_to_the_borrower() {
+fn partial_clawback_clears_only_the_debt_it_backed() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
     t.market.borrow(&t.borrower, &(650 * UNIT));
@@ -980,16 +980,37 @@ fn partial_clawback_leaves_the_rest_to_the_borrower() {
     t.tbill.clawback(&t.market.address, &(400 * UNIT));
     assert_eq!(t.market.reconcile(&t.borrower), 400 * UNIT);
 
+    // 40% of the collateral was taken, so the bond repays 40% of the debt
     let pos = t.market.position(&t.borrower);
     assert_eq!(pos.collateral, 600 * UNIT);
     assert_eq!(pos.status, PositionStatus::Active);
-    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.debt_of(&t.borrower), 390 * UNIT);
+    assert_eq!(t.registry.bond_balance(&t.tbill.address), 4_740 * UNIT);
     assert_eq!(
         t.market.try_withdraw_collateral(&t.borrower, &(600 * UNIT)),
         err(MarketError::AccountFrozen)
     );
     t.market.set_position_frozen(&t.borrower, &false);
+    t.market.repay(&t.borrower, &t.borrower, &(390 * UNIT));
     t.market.withdraw_collateral(&t.borrower, &(600 * UNIT));
+}
+
+#[test]
+fn a_tiny_clawback_does_not_forgive_the_debt() {
+    let t = setup();
+    let rich = Address::generate(&t.env);
+    t.tbill.set_authorized(&rich, &true);
+    t.tbill.mint(&rich, &(20_000 * UNIT));
+    t.market.deposit_collateral(&rich, &(20_000 * UNIT));
+    t.market.borrow(&rich, &(9_000 * UNIT));
+    let share_price = t.market.share_price();
+
+    t.market.set_position_frozen(&rich, &true);
+    t.tbill.clawback(&t.market.address, &1);
+    assert_eq!(t.market.reconcile(&rich), 1);
+    assert_eq!(t.market.debt_of(&rich), 9_000 * UNIT);
+    assert_eq!(t.registry.bond_balance(&t.tbill.address), 5_000 * UNIT);
+    assert!(t.market.share_price() >= share_price);
 }
 
 #[test]
