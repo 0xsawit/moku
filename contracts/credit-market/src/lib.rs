@@ -402,11 +402,13 @@ impl CreditMarket {
         PositionFrozen { borrower, frozen }.publish(e);
     }
 
-    /// Anyone, after the issuer clawed back tTBILL from the market.
+    /// The issuer, after clawing back tTBILL from the market.
     ///
     /// Clawback from the market's single balance doesn't say whose collateral
-    /// was taken, so the shortfall is attributed to a **frozen** borrower:
-    /// frozen in the market or deauthorized on the tTBILL SAC.
+    /// was taken, so the issuer names the borrower, who must be **frozen**:
+    /// frozen in the market or deauthorized on the tTBILL SAC. Only the issuer
+    /// knows whose tTBILL it took; anyone else could pin the shortfall on the
+    /// wrong frozen borrower.
     /// `taken = min(shortfall, collateral)`.
     /// The issuer bond then repays the part of the debt that `taken` backed,
     /// `debt * taken / collateral` (so the position keeps its LTV); what the
@@ -416,6 +418,7 @@ impl CreditMarket {
     pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
+        guards::issuer_info(e, &cfg).issuer.require_auth();
         let mut pos = storage::position(e, &borrower);
         if !guards::is_frozen(e, &cfg, &borrower, &pos) {
             return Err(MarketError::BorrowerNotFrozen);

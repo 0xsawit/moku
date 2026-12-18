@@ -928,6 +928,7 @@ fn clawback_reconcile_repays_the_debt_from_the_bond() {
     t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
     let debt = t.market.debt_of(&t.borrower);
     assert_eq!(t.market.reconcile(&t.borrower), 1_000 * UNIT);
+    assert_eq!(t.env.auths()[0].0, t.issuer); // only the issuer names the borrower
 
     let pos = t.market.position(&t.borrower);
     assert_eq!(pos.status, PositionStatus::Closed);

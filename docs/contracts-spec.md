@@ -46,11 +46,11 @@ One isolated market: **tTBILL collateral in, tUSDC debt out, one issuer.**
 | Actor | Contract calls |
 |---|---|
 | Moku admin (owner) | `__constructor`, `set_*` wiring, oracle source config, pause |
-| Issuer | registry `register_issuer`, `post_bond`, `set_liquidator`, `set_risk_params`; oracle `publish_nav`; queue `settle`; SAC `set_authorized`, `clawback` (outside Moku) |
+| Issuer | registry `register_issuer`, `post_bond`, `set_liquidator`, `set_risk_params`; oracle `publish_nav`; queue `settle`; market `set_position_frozen`, `reconcile` (v0.7); SAC `set_authorized`, `clawback` (outside Moku) |
 | Mock publishers | oracle `publish` |
 | Supplier | market `supply`, `withdraw_supply` |
 | Borrower | market `deposit_collateral`, `borrow`, `repay`, `withdraw_collateral` |
-| Anyone / keeper | market `start_auction`, `expire_auction`, `reconcile`, `accrue` |
+| Anyone / keeper | market `start_auction`, `expire_auction`, `accrue` |
 | Approved liquidator | market `bid` |
 
 ---
@@ -496,7 +496,7 @@ fn on_redemption_settled(e, claim_id: u64, usdc_amount: i128);   // queue.requir
 // --- circuit breaker ---
 fn set_position_frozen(e, borrower: Address, frozen: bool);
 //   registry.issuer_info(collateral).issuer.require_auth(); emits position_frozen
-fn reconcile(e, borrower: Address);           // anyone; see below
+fn reconcile(e, borrower: Address);           // issuer (v0.7); see below
 
 // --- keeper / views ---
 fn accrue(e);
@@ -564,7 +564,8 @@ market address does not say *whose* tTBILL was taken. Detection is easy
 - **A. Freeze-first rule (chosen by Harun, 2026-12-15).** `reconcile(borrower)` is valid only when the
   borrower is frozen (`position.frozen` or SAC `authorized(borrower) == false`) and a
   shortfall exists. (Clawback from the market works even while frozen, verified on
-  testnet, so the issuer flow is: freeze position, clawback from market, anyone reconciles.) Shortfall is attributed to
+  testnet, so the issuer flow is: freeze position, clawback from market, reconcile; since
+  v0.7 only the issuer may call `reconcile`.) Shortfall is attributed to
   that frozen borrower: `taken = min(shortfall, position.collateral)`. No extra issuer
   call; matches demo C (freeze, then clawback, then reconcile).
 - **B. Issuer declares.** Issuer calls `registry.declare_clawback(asset, borrower, amount)`
@@ -853,3 +854,4 @@ is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it wor
 | queue `force_settle` | burned the claim's tTBILL first | tries the burn and pays from the bond even when the SAC refuses it | the issuer could freeze or claw back the queue's tTBILL so `force_settle` always failed and the bond never paid |
 | market `utilization_bps` | cast to `u32`, then capped at 10_000 | capped, then cast | a ratio above `u32::MAX` bps wrapped to a small number and charged a near-base rate |
 | market `reconcile` | the bond repaid the borrower's whole debt, however little was taken | clears `debt * taken / collateral` (shares rounded down); the rest of the debt stays with the remaining collateral | a 1-stroop clawback wiped the whole debt, and with a short bond suppliers absorbed bad debt while the borrower kept nearly all the collateral |
+| market `reconcile` caller | anyone | the issuer (`require_auth`) | with two frozen borrowers, any caller chose which one absorbed a clawback; the issuer already has to freeze someone before `reconcile` works, so it gives nothing up |
