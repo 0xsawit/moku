@@ -376,3 +376,15 @@
 		display: none;
 	}
 }
+
+.addressInput {
+	min-width: 0;
+	flex: 1;
+	border: 0;
+	background: transparent;
+	color: var(--tx);
+	font-size: 14px;
+	line-height: 32px;
+	outline: none;
+	padding: 0;
+}

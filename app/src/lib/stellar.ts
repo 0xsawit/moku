@@ -17,7 +17,7 @@ import {
 	type signTransaction as kitSignTransaction,
 } from "@stellar-scaffold/app-lib"
 import { type ClassicAsset } from "../config/deployment"
-import { TxError } from "./errors"
+import { simulationError, TxError } from "./errors"
 
 /** Plain RPC and Horizon access for what the contract clients don't cover. */
 export const server = new rpc.Server(rpcUrl, { allowHttp })
@@ -151,12 +151,87 @@ export const addTrustlines = async (
 			Operation.changeTrust({ asset: new Asset(asset.code, asset.issuer) }),
 		)
 	}
-	const tx = builder.setTimeout(180).build()
+	return signAndSubmit(
+		builder.setTimeout(180).build(),
+		address,
+		signTransaction,
+	)
+}
+
+/** Signs a classic transaction with the wallet and submits it. */
+const signAndSubmit = async (
+	tx: Transaction,
+	address: string,
+	signTransaction: SignTransaction,
+): Promise<string> => {
 	const { signedTxXdr } = await signTransaction(tx.toXDR(), {
 		networkPassphrase,
 		address,
 	})
 	return sendAndWait(TransactionBuilder.fromXDR(signedTxXdr, networkPassphrase))
+}
+
+/**
+ * Issuer: sets or clears the AUTHORIZED flag on a holder's trustline
+ * (allowlist / deauthorize).
+ */
+export const setTrustlineAuthorized = async (
+	issuer: string,
+	asset: ClassicAsset,
+	trustor: string,
+	authorized: boolean,
+	signTransaction: SignTransaction,
+): Promise<string> => {
+	const account = await server.getAccount(issuer)
+	const tx = new TransactionBuilder(account, {
+		fee: BASE_FEE,
+		networkPassphrase,
+	})
+		.addOperation(
+			Operation.setTrustLineFlags({
+				trustor,
+				asset: new Asset(asset.code, asset.issuer),
+				flags: { authorized },
+			}),
+		)
+		.setTimeout(180)
+		.build()
+	return signAndSubmit(tx, issuer, signTransaction)
+}
+
+/**
+ * Calls a contract without a generated client (the Stellar Asset Contracts):
+ * simulate, assemble, sign with the wallet, submit.
+ */
+export const invokeContract = async (
+	address: string,
+	contractId: string,
+	method: string,
+	args: xdr.ScVal[],
+	label: string,
+	signTransaction: SignTransaction,
+): Promise<string> => {
+	const account = await server.getAccount(address)
+	const tx = new TransactionBuilder(account, {
+		fee: BASE_FEE,
+		networkPassphrase,
+	})
+		.addOperation(
+			Operation.invokeContractFunction({
+				contract: contractId,
+				function: method,
+				args,
+			}),
+		)
+		.setTimeout(180)
+		.build()
+	const sim = await server.simulateTransaction(tx)
+	if (rpc.Api.isSimulationError(sim)) throw simulationError(sim, label)
+	return signAndSubmit(
+		rpc.assembleTransaction(tx, sim).build(),
+		address,
+		signTransaction,
+	)
 }
 
 // ------------------------------------------------------------ events

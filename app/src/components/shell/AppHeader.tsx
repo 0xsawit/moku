@@ -46,6 +46,12 @@ const AccessBadge = ({ address }: { address: string }) => {
 				Unfunded
 			</span>
 		)
+	if (address === TTBILL.issuer)
+		return (
+			<span className="badge b-gold" title="This wallet issues tTBILL.">
+				Issuer
+			</span>
+		)
 	const line = data.trustlines[TTBILL.code]
 	if (line?.authorized)
 		return (
