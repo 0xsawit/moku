@@ -87,3 +87,18 @@
 		padding: 0 10px;
 	}
 }
+
+/* phones: all five tabs fit on one row without scrolling */
+@media (max-width: 520px) {
+	.nav {
+		justify-content: space-between;
+		gap: 0;
+	}
+	.tab {
+		padding: 0 8px;
+		font-size: 13px;
+	}
+	.tabIcon {
+		display: none;
+	}
+}
