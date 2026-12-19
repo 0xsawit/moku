@@ -104,8 +104,8 @@ const Hero = ({ b }: { b: Borrower }) => {
 			/>
 			<Meter
 				label="Health factor"
-				note={tone === "bad" ? "Below 1.00: liquidatable" : "Safe above 1.00"}
-				noteTone={tone === "bad" ? "bad" : tone === "warn" ? "warn" : "ok"}
+				note={tone === "bad" ? "Below 1.00: liquidatable" : undefined}
+				noteTone={tone === "bad" ? "bad" : undefined}
 				value={v && connected ? formatHealth(v.healthFactor) : dash}
 				fill={v && connected ? healthMeter(v.healthFactor) : 0}
 				color={HEALTH_COLOR[tone]}
