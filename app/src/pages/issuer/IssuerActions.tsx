@@ -5,6 +5,7 @@ import { KeyValues } from "../../components/ui/Stats"
 import { deployment, ORACLE_ASSET } from "../../config/deployment"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
+import { useNow } from "../../hooks/useNow"
 import {
 	formatDuration,
 	formatNumber,
@@ -37,7 +38,7 @@ const NavForm = ({ d }: { d: IssuerDesk }) => {
 	const reading = d.oracle?.detail.readings.find((r) => r.id === source?.id)
 	const previous = reading?.price
 	const nav = parseAmount(input, 14)
-	const now = Date.now() / 1000
+	const now = useNow(15_000, Boolean(reading))
 	const age = reading ? now - Number(reading.timestamp) : undefined
 	// fresh for open-market hours (the source's max age), and for the
 	// closed-market price and redemptions (96 h)

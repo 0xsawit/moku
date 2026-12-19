@@ -14,6 +14,7 @@ import { type PositionData } from "../../data/account"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNotification } from "../../hooks/useNotification"
+import { useNow } from "../../hooks/useNow"
 import {
 	formatBps,
 	formatDuration,
@@ -373,9 +374,9 @@ const Liquidators = ({ d }: { d: IssuerDesk }) => {
 
 const Claims = ({ d }: { d: IssuerDesk }) => {
 	const { run, busy } = useTx()
+	const now = useNow(15_000, d.claims.length > 0)
 	if (d.claims.length === 0) return null
 	const deadline = Number(d.issuer?.params.settle_deadline_secs ?? 0n)
-	const now = Date.now() / 1000
 	return (
 		<section className="glass panel-table">
 			<div className="panel-head">
