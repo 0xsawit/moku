@@ -2,8 +2,6 @@ import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { MokuLogo } from "../../components/brand/MokuLogo"
 import { ArrowRightIcon, CloseIcon } from "../../components/icons"
-import { type MarketData } from "../../data/protocol"
-import { formatTokenWhole } from "../../lib/format"
 import { preloadRoute } from "../../routes"
 import styles from "./Landing.module.css"
 import { OrbitalVaultCanvas } from "./OrbitalVaultCanvas"
@@ -16,11 +14,7 @@ const NAV_LINKS = [
 	{ label: "Issuers", to: "/issuer" },
 ] as const
 
-interface HeroSectionProps {
-	market?: MarketData
-}
-
-export const HeroSection = ({ market }: HeroSectionProps) => {
+export const HeroSection = () => {
 	const [menuOpen, setMenuOpen] = useState(false)
 	const [scrolled, setScrolled] = useState(false)
 
@@ -32,15 +26,6 @@ export const HeroSection = ({ market }: HeroSectionProps) => {
 		window.addEventListener("scroll", onScroll, { passive: true })
 		return () => window.removeEventListener("scroll", onScroll)
 	}, [])
-
-	const totalBorrowed = market
-		? market.totalDebt + market.state.in_redemption
-		: undefined
-	const firstStatLabel = market ? "Total deposits" : "Max borrow LTV"
-	const firstStatValue = market ? `$${formatTokenWhole(market.totalAssets)}` : "70%"
-	const secondStatLabel = market ? "Active borrows" : "Liquidation threshold"
-	const secondStatValue =
-		totalBorrowed !== undefined ? `$${formatTokenWhole(totalBorrowed)}` : "80%"
 
 	return (
 		<>
@@ -143,36 +128,20 @@ export const HeroSection = ({ market }: HeroSectionProps) => {
 							Issuer-aware credit infrastructure for Stellar
 						</h1>
 
-						<div className={styles.heroBottom}>
-							<div className={styles.heroLeadCol}>
-								<p className={styles.heroLead}>
-									Deposit tokenized treasuries, borrow USDC, and enforce native
-									Stellar compliance controls inside Soroban contracts.
-								</p>
-								<Link
-									to="/borrow"
-									className={styles.primaryCta}
-									onMouseEnter={() => preloadRoute("/borrow")}
-									onFocus={() => preloadRoute("/borrow")}
-								>
-									<span>Launch app</span>
-									<ArrowRightIcon size={16} />
-								</Link>
-							</div>
-
-							<div
-								className={styles.heroStats}
-								aria-label="Protocol parameters and live testnet totals"
+						<div className={styles.heroLeadCol}>
+							<p className={styles.heroLead}>
+								Deposit tokenized treasuries, borrow USDC, and enforce native
+								Stellar compliance controls inside Soroban contracts.
+							</p>
+							<Link
+								to="/borrow"
+								className={styles.primaryCta}
+								onMouseEnter={() => preloadRoute("/borrow")}
+								onFocus={() => preloadRoute("/borrow")}
 							>
-								<div className={styles.heroStatItem}>
-									<span className={styles.heroStatLabel}>{firstStatLabel}</span>
-									<span className={styles.heroStatValue}>{firstStatValue}</span>
-								</div>
-								<div className={styles.heroStatItem}>
-									<span className={styles.heroStatLabel}>{secondStatLabel}</span>
-									<span className={styles.heroStatValue}>{secondStatValue}</span>
-								</div>
-							</div>
+								<span>Launch app</span>
+								<ArrowRightIcon size={16} />
+							</Link>
 						</div>
 					</div>
 				</div>

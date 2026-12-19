@@ -11,7 +11,7 @@ const LandingPage = () => {
 
 	return (
 		<div className={styles.root}>
-			<HeroSection market={market} />
+			<HeroSection />
 
 			<main className={styles.main}>
 				<ProtocolSections
