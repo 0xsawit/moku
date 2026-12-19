@@ -34,6 +34,7 @@ pub struct GuardOracle;
 impl GuardOracle {
     pub fn __constructor(e: &Env, owner: Address) {
         ownable::set_owner(e, &owner);
+        storage::bump_instance(e);
     }
 
     /// Adds or replaces an asset. `asset_admin` (the issuer) may later change

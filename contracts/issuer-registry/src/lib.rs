@@ -35,6 +35,7 @@ impl IssuerRegistry {
     pub fn __constructor(e: &Env, owner: Address, bond_token: Address) {
         ownable::set_owner(e, &owner);
         storage::set_bond_token(e, &bond_token);
+        storage::bump_instance(e);
     }
 
     /// Which credit-market may draw this asset's bond.

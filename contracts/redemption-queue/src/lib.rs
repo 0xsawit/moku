@@ -55,6 +55,7 @@ impl RedemptionQueue {
                 pay_token,
             },
         );
+        storage::bump_instance(e);
     }
 
     /// Which credit-markets may open claims.

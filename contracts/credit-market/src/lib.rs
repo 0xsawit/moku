@@ -97,6 +97,7 @@ impl CreditMarket {
                 last_accrual: e.ledger().timestamp(),
             },
         );
+        storage::bump_instance(e);
     }
 
     #[only_owner]
