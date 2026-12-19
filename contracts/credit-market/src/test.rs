@@ -1294,3 +1294,127 @@ fn rate_model_validate_handles_u32_overflow() {
     };
     assert_eq!(interest::validate(&bad), Err(MarketError::InvalidRateModel));
 }
+
+#[test]
+fn in_redemption_debt_counts_toward_borrow_cap_and_huge_borrow_will_not_panic() {
+    let t = setup();
+    let (_, frozen_debt) = expire_unsold(&t, 80 * ONE / 100);
+    assert!(frozen_debt > 700 * UNIT - 1);
+
+    let rich = Address::generate(&t.env);
+    t.tbill.set_authorized(&rich, &true);
+    t.tbill.mint(&rich, &(100_000 * UNIT));
+    set_prices(&t, ONE, ONE);
+    t.market.deposit_collateral(&rich, &(100_000 * UNIT));
+
+    assert_eq!(
+        t.market.try_borrow(&rich, &i128::MAX),
+        err(MarketError::ExceedsBorrowLimit)
+    );
+    let remaining_cap = params().borrow_cap - frozen_debt;
+    assert_eq!(
+        t.market.try_borrow(&rich, &(remaining_cap + 1)),
+        err(MarketError::BorrowCapReached)
+    );
+    t.market.borrow(&rich, &remaining_cap);
+}
+
+#[test]
+fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_closes() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(700 * UNIT));
+    advance(&t, YEAR);
+    t.market.accrue();
+    assert!(t.market.state().borrow_index > INDEX_SCALE);
+
+    //Issuer claws back all but 1 stroop of collateral, leaving 1 stroop against dust/remaining debt,
+    // or price drops and partial clawback leaves 1 stroop of collateral with >1 stroop debt:
+    let mut p = params();
+    p.close_factor_bps = 10_000;
+    t.registry.admin_set_risk_params(&t.tbill.address, &p);
+    // Simulate a second borrower whose position has 2 stroops collateral, borrows 1 stroop,
+    // then accrues or has 1 stroop left after partial clawback:
+    t.market.set_position_frozen(&t.borrower, &true);
+    t.tbill.clawback(&t.market.address, &(1_000 * UNIT - 1));
+    t.market.reconcile(&t.borrower);
+    t.market.set_position_frozen(&t.borrower, &false);
+    assert_eq!(t.market.position(&t.borrower).collateral, 1);
+    assert!(t.market.debt_of(&t.borrower) > 1);
+
+    // Price drops to 0.50 -> 1 stroop collateral is unhealthy, repay_for_collateral = 1 stroop
+    advance(&t, 1);
+    set_prices(&t, ONE, 50 * ONE / 100);
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    let out = t.market.bid(&t.liq, &t.borrower, &a.max_repay);
+    assert_eq!(out, 1);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.auction(&t.borrower), None);
+
+    // Frozen borrower who repays in full during an auction can still have the dead auction closed
+    t.registry.post_bond(&t.tbill.address, &(1_000 * UNIT));
+    let other = Address::generate(&t.env);
+    t.tbill.set_authorized(&other, &true);
+    t.tbill.mint(&other, &(1_000 * UNIT));
+    advance(&t, 1);
+    set_prices(&t, ONE, ONE);
+    t.market.deposit_collateral(&other, &(1_000 * UNIT));
+    t.market.borrow(&other, &(700 * UNIT));
+    advance(&t, 1);
+    set_prices(&t, ONE, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &other);
+    t.market.set_position_frozen(&other, &true);
+    t.usdc.mint(&other, &(10 * UNIT));
+    t.market.repay(&other, &other, &(710 * UNIT));
+    assert_eq!(t.market.expire_auction(&other), 0);
+    let pos = t.market.position(&other);
+    assert_eq!((pos.status, pos.frozen), (PositionStatus::Active, true));
+}
+
+#[test]
+fn set_rate_model_and_claim_reserves_respect_accrual_and_liquidity() {
+    let t = setup();
+    let rich = Address::generate(&t.env);
+    t.tbill.set_authorized(&rich, &true);
+    t.tbill.mint(&rich, &(20_000 * UNIT));
+    t.market.deposit_collateral(&rich, &(20_000 * UNIT));
+    t.market.borrow(&rich, &(9_500 * UNIT));
+
+    advance(&t, YEAR);
+    let index_before_switch = t.market.state().borrow_index;
+    let mut bad = rate();
+    bad.kink_bps = 10_000;
+    assert_eq!(
+        t.market.try_set_rate_model(&bad),
+        Err(Ok(MarketError::InvalidRateModel.into()))
+    );
+
+    let mut higher = rate();
+    higher.base_bps = 500;
+    t.market.set_rate_model(&higher);
+    // Switching rate model accrues at the old rate up to now first
+    assert_eq!(t.market.state().borrow_index, index_before_switch);
+    assert_eq!(t.market.rate_model(), higher);
+
+    // Accrue 2 more years so reserves exceed remaining idle cash (500 tUSDC)
+    advance(&t, 2 * YEAR);
+    t.market.accrue();
+    let s = t.market.state();
+    assert!(s.reserves > s.cash);
+
+    let treasury = Address::generate(&t.env);
+    assert_eq!(
+        t.market.try_claim_reserves(&treasury, &(s.reserves + 1)),
+        Err(Ok(MarketError::InvalidAmount.into()))
+    );
+    assert_eq!(
+        t.market.try_claim_reserves(&treasury, &(s.cash + 1)),
+        Err(Ok(MarketError::InsufficientLiquidity.into()))
+    );
+
+    let share_price_before = t.market.share_price();
+    t.market.claim_reserves(&treasury, &(200 * UNIT));
+    assert_eq!(t.usdc_token.balance(&treasury), 200 * UNIT);
+    assert_eq!(t.market.state().reserves, s.reserves - 200 * UNIT);
+    assert_eq!(t.market.share_price(), share_price_before);
+}
