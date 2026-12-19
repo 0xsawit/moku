@@ -40,8 +40,12 @@ const marketStats = (d: IssuerDesk) => {
 	const cfg = d.oracle?.cfg
 	const source = cfg && navSource(cfg)
 	const nav = d.oracle?.detail.readings.find((r) => r.id === source?.id)
-	const allowlisted = d.rows.filter((r) => r.holder?.authorized).length
-	const frozen = d.rows.filter((r) => r.position?.frozen).length
+	let allowlisted = 0
+	let frozen = 0
+	for (const r of d.rows) {
+		if (r.holder?.authorized) allowlisted++
+		if (r.position?.frozen) frozen++
+	}
 	return [
 		{
 			label: "NAV / share",

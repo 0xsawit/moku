@@ -97,18 +97,26 @@ const assetKey = (value: unknown): PricePush["asset"] => {
 }
 
 /** Prices pushed by the issuer NAV and the push publishers, oldest first. */
-export const pricePushesIn = (events: ContractEvent[]): PricePush[] =>
-	events
-		.filter(
-			(e) => e.contractId === deployment.oracle && e.name === "price_pushed",
-		)
-		.map((e) => ({
-			asset: assetKey(e.topics[0]),
+export const pricePushesIn = (
+	events: ContractEvent[],
+	onlyAsset?: PricePush["asset"],
+): PricePush[] => {
+	const result: PricePush[] = []
+	for (const e of events) {
+		if (e.contractId !== deployment.oracle || e.name !== "price_pushed")
+			continue
+		const asset = assetKey(e.topics[0])
+		if (onlyAsset && asset !== onlyAsset) continue
+		result.push({
+			asset,
 			sourceId: Number(e.topics[1]),
 			price: BigInt(e.data.price as bigint),
 			timestamp: Number(e.data.timestamp),
 			txHash: e.txHash,
-		}))
+		})
+	}
+	return result
+}
 
 // ------------------------------------------------------------ positions
 

@@ -363,8 +363,12 @@ const LiquidatePage = () => {
 	const [picked, setPicked] = useState<string>()
 	const selected =
 		l.auctions.find((r) => r.position.address === picked) ?? l.auctions[0]
-	const liquidatable = l.rows.filter((r) => r.watch === "Liquidatable").length
-	const near = l.rows.filter((r) => r.watch === "Watch").length
+	let liquidatable = 0
+	let near = 0
+	for (const r of l.rows) {
+		if (r.watch === "Liquidatable") liquidatable++
+		else if (r.watch === "Watch") near++
+	}
 
 	return (
 		<>
