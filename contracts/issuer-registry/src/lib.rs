@@ -15,7 +15,7 @@ mod storage;
 
 use moku_types::{IssuerInfo, QueueClient, RegistryError, RiskParams};
 use soroban_sdk::{
-    Address, Env, String, contract, contractimpl,
+    Address, Env, String, contract, contractimpl, panic_with_error,
     token::{StellarAssetClient, TokenClient},
 };
 use stellar_access::ownable::{self as ownable, Ownable};
@@ -38,9 +38,20 @@ impl IssuerRegistry {
     }
 
     /// Which credit-market may draw this asset's bond.
+    ///
+    /// Refused with `QueuePending` while the current queue still has pending
+    /// claims for the asset: otherwise `force_settle` on the old market's
+    /// claims would fail `RecipientNotMarket`.
     #[only_owner]
     pub fn set_market(e: &Env, asset: Address, market: Address) {
         storage::bump_instance(e);
+        if let Some(old) = storage::market(e, &asset)
+            && old != market
+            && let Some(queue) = storage::queue(e, &asset)
+            && Self::has_pending_claims(e, &queue, &asset)
+        {
+            panic_with_error!(e, RegistryError::QueuePending);
+        }
         storage::set_market(e, &asset, &market);
         MarketSet { asset, market }.publish(e);
     }
