@@ -32,20 +32,26 @@ pub fn health_factor(value: i128, liq_threshold_bps: u32, debt: i128) -> i128 {
 }
 
 /// Health factor >= 1 at `price`; always true without debt.
+/// Equivalent to `health_factor(..) >= HF_SCALE` without the extra `HF_SCALE`
+/// multiply/divide.
 pub fn is_healthy(collateral: i128, price: i128, liq_threshold_bps: u32, debt: i128) -> bool {
-    health_factor(collateral_value(collateral, price), liq_threshold_bps, debt) >= HF_SCALE
+    debt <= 0
+        || mul_div_floor(
+            collateral_value(collateral, price),
+            liq_threshold_bps as i128,
+            BPS,
+        ) >= debt
 }
 
 /// tTBILL price (14 dp) at which the health factor reaches 1; 0 without debt.
+/// Mirrors the two-step rounding of `collateral_value` and `health_factor` so
+/// `is_healthy(collateral, liquidation_price(..), lt, debt)` is always true.
 pub fn liquidation_price(collateral: i128, debt: i128, liq_threshold_bps: u32) -> i128 {
     if debt <= 0 || collateral <= 0 {
         return 0;
     }
-    mul_div_ceil(
-        debt,
-        PRICE_SCALE * BPS,
-        collateral * liq_threshold_bps as i128,
-    )
+    let min_value = mul_div_ceil(debt, BPS, liq_threshold_bps as i128);
+    mul_div_ceil(min_value, PRICE_SCALE, collateral)
 }
 
 /// Dutch auction bonus at `now`: 0 at `start`, rising linearly to
@@ -113,5 +119,62 @@ mod test {
         // the inverse buys at least that much collateral
         let repay = repay_for_collateral(out, 500, price);
         assert!(repay <= 350 * UNIT && collateral_for_repay(repay, 500, price) >= out - 1);
+    }
+
+    fn next_u64(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn fuzz_health_factor_and_liquidation_invariants() {
+        let mut seed = 0x5EED_CAFE_1234_5678u64;
+        for _ in 0..2_000 {
+            let collateral = (next_u64(&mut seed) % 100_000_000_000_000) as i128 + 1;
+            let price = (next_u64(&mut seed) % (100 * PRICE_SCALE as u64)) as i128 + 1;
+            let debt = (next_u64(&mut seed) % 100_000_000_000_000) as i128 + 1;
+            let lt = (next_u64(&mut seed) % 9_500) as u32 + 1;
+            let bonus = (next_u64(&mut seed) % 2_001) as u32;
+
+            // 1. is_healthy must match health_factor >= HF_SCALE identically
+            let val = collateral_value(collateral, price);
+            let hf = health_factor(val, lt, debt);
+            assert_eq!(is_healthy(collateral, price, lt, debt), hf >= HF_SCALE);
+
+            // 2. Monotonicity: more collateral or less debt never worsens HF
+            let val_more = collateral_value(collateral + UNIT, price);
+            assert!(health_factor(val_more, lt, debt) >= hf);
+            if debt > 1 {
+                assert!(health_factor(val, lt, debt - 1) >= hf);
+            }
+
+            // 3. At liquidation_price (rounded up), position must be healthy
+            let liq_px = liquidation_price(collateral, debt, lt);
+            assert!(liq_px > 0);
+            assert!(is_healthy(collateral, liq_px, lt, debt));
+
+            // 4. Bid / inverse rounding always works against the liquidator
+            let repay = (next_u64(&mut seed) % 10_000_000_000_000) as i128 + 1;
+            let out = collateral_for_repay(repay, bonus, price);
+            if out > 0 {
+                assert!(repay_for_collateral(out, bonus, price) <= repay);
+            }
+            let min_repay = repay_for_collateral(collateral.min(10_000 * UNIT), bonus, price);
+            assert!(collateral_for_repay(min_repay, bonus, price) >= collateral.min(10_000 * UNIT));
+
+            // 5. Dutch auction bonus is bounded and monotonic in time
+            let start = next_u64(&mut seed) % 1_000_000;
+            let window = (next_u64(&mut seed) % 86_400) + 1;
+            let end = start + window;
+            let t1 = start + next_u64(&mut seed) % (window + 100);
+            let t2 = t1 + next_u64(&mut seed) % 100;
+            let b1 = bonus_bps(bonus, start, end, t1);
+            let b2 = bonus_bps(bonus, start, end, t2);
+            assert!(b1 <= b2 && b2 <= bonus);
+            assert_eq!(bonus_bps(bonus, start, end, start), 0);
+            assert_eq!(bonus_bps(bonus, start, end, end), bonus);
+        }
     }
 }

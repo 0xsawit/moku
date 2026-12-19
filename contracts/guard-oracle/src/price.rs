@@ -44,9 +44,17 @@ pub fn evaluate(e: &Env, asset: &Asset) -> Evaluation {
             Some(quote_cfg) => evaluate_usd(e, quote, &quote_cfg).result,
             None => Err(OracleError::AssetNotSupported),
         };
-        eval.result = quote_price.map(|q| PriceData {
-            price: mul_div_floor(price.price, PRICE_SCALE, q.price),
-            timestamp: price.timestamp.min(q.timestamp),
+        eval.result = quote_price.and_then(|q| {
+            let quoted = price
+                .price
+                .checked_mul(PRICE_SCALE)
+                .map(|prod| prod / q.price)
+                .filter(|&p| p > 0)
+                .ok_or(OracleError::InvalidPrice)?;
+            Ok(PriceData {
+                price: quoted,
+                timestamp: price.timestamp.min(q.timestamp),
+            })
         });
     }
     eval
@@ -137,42 +145,57 @@ fn closed_nav(
     readings: &mut Vec<SourceReading>,
     now: u64,
 ) -> (Result<PriceData, OracleError>, u32) {
-    let reference = nav_reference(cfg, readings);
-    let mut result = Err(OracleError::NavStale);
-    let mut used = 0;
+    let mut nav_idx = None;
     for (i, src) in cfg.sources.iter().enumerate() {
         let i = i as u32;
-        let mut r = readings.get_unchecked(i);
-        if !src.is_nav() {
-            if r.status == SourceStatus::Used {
-                r.status = SourceStatus::Ignored;
-                readings.set(i, r);
-            }
+        if src.is_nav() {
+            nav_idx = Some(i);
             continue;
         }
-        let Some(nav) = r.price else { continue };
-        if nav_stale(now, r.timestamp) {
-            r.status = SourceStatus::Stale;
-        } else if reference.is_some_and(|m| deviates(nav, m, cfg.max_deviation_bps)) {
-            r.status = SourceStatus::Deviant;
-            result = Err(OracleError::NavDeviant);
-        } else {
-            r.status = SourceStatus::Used;
-            used = 1;
-            let price = mul_div_floor(nav, BPS - cfg.closed_haircut_bps as i128, BPS);
-            result = Ok(PriceData {
-                price,
-                timestamp: r.timestamp,
-            });
+        let mut r = readings.get_unchecked(i);
+        if r.status == SourceStatus::Used {
+            r.status = SourceStatus::Ignored;
+            readings.set(i, r);
         }
-        readings.set(i, r);
     }
-    (result, used)
+    let Some(i) = nav_idx else {
+        return (Err(OracleError::NavStale), 0);
+    };
+
+    let mut r = readings.get_unchecked(i);
+    match validate_nav(cfg, readings, i, now) {
+        Ok(nav) => {
+            let price = mul_div_floor(nav.price, BPS - cfg.closed_haircut_bps as i128, BPS);
+            if price <= 0 {
+                r.status = SourceStatus::Failed;
+                readings.set(i, r);
+                return (Err(OracleError::InvalidPrice), 0);
+            }
+            r.status = SourceStatus::Used;
+            readings.set(i, r);
+            (
+                Ok(PriceData {
+                    price,
+                    timestamp: nav.timestamp,
+                }),
+                1,
+            )
+        }
+        Err(err) => {
+            if r.price.is_some() {
+                r.status = match err {
+                    OracleError::NavDeviant => SourceStatus::Deviant,
+                    _ => SourceStatus::Stale,
+                };
+                readings.set(i, r);
+            }
+            (Err(err), 0)
+        }
+    }
 }
 
-/// Latest issuer NAV in USD, max 96 h old and within `max_deviation_bps`
-/// of the other sources. Used for redemptions (at NAV, no haircut, no quote
-/// conversion).
+/// Latest issuer NAV in USD, max 96 h old and agreeing with recent peer
+/// sources. Used for redemptions (at NAV, no haircut, no quote conversion).
 pub fn nav(e: &Env, asset: &Asset) -> Result<PriceData, OracleError> {
     let cfg = storage::try_cfg(e, asset).ok_or(OracleError::AssetNotSupported)?;
     let i = cfg
@@ -182,12 +205,24 @@ pub fn nav(e: &Env, asset: &Asset) -> Result<PriceData, OracleError> {
         .ok_or(OracleError::NavStale)?;
     let now = e.ledger().timestamp();
     let readings = read_all(e, asset, &cfg, now);
-    let r = readings.get_unchecked(i as u32);
+    validate_nav(&cfg, &readings, i as u32, now)
+}
+
+/// Validates the NAV source at `nav_idx`: present, at most 96 h old, and
+/// within `max_deviation_bps` of at least half of the non-NAV peers that
+/// reported within the last 96 h.
+fn validate_nav(
+    cfg: &AssetCfg,
+    readings: &Vec<SourceReading>,
+    nav_idx: u32,
+    now: u64,
+) -> Result<PriceData, OracleError> {
+    let r = readings.get_unchecked(nav_idx);
     let price = r.price.ok_or(OracleError::NavStale)?;
     if nav_stale(now, r.timestamp) {
         return Err(OracleError::NavStale);
     }
-    if nav_reference(&cfg, &readings).is_some_and(|m| deviates(price, m, cfg.max_deviation_bps)) {
+    if !nav_agrees_with_peers(price, cfg, readings, now) {
         return Err(OracleError::NavDeviant);
     }
     Ok(PriceData {
@@ -196,34 +231,52 @@ pub fn nav(e: &Env, asset: &Asset) -> Result<PriceData, OracleError> {
     })
 }
 
-/// Median of the other sources' latest readings, fresh or stale; `None`
-/// when none has reported. A NAV that prices the asset alone (market
-/// closed, redemptions) must stay within `max_deviation_bps` of it, so the
-/// issuer can't move the price by itself.
-fn nav_reference(cfg: &AssetCfg, readings: &Vec<SourceReading>) -> Option<i128> {
-    let mut buf = [0i128; MAX_SOURCES as usize];
-    let mut n = 0;
+/// A NAV that prices the asset alone (market closed, redemptions) must agree
+/// with at least half of the non-NAV peers whose latest reading is within
+/// `CLOSED_NAV_MAX_AGE_SECS` (96 h). Checking pairwise agreement rather than
+/// an unguarded 2-source average ensures a single absurd or long-dead peer
+/// cannot DoS closed-market pricing or redemptions, while a rogue NAV still
+/// fails against honest peers.
+fn nav_agrees_with_peers(
+    nav: i128,
+    cfg: &AssetCfg,
+    readings: &Vec<SourceReading>,
+    now: u64,
+) -> bool {
+    let mut peers = 0u32;
+    let mut agreeing = 0u32;
     for (src, r) in cfg.sources.iter().zip(readings.iter()) {
-        if let (false, Some(p)) = (src.is_nav(), r.price) {
-            buf[n] = p;
-            n += 1;
+        if src.is_nav() {
+            continue;
+        }
+        let Some(p) = r.price else { continue };
+        if nav_stale(now, r.timestamp) {
+            continue;
+        }
+        peers += 1;
+        if !deviates(nav, p, cfg.max_deviation_bps) {
+            agreeing += 1;
         }
     }
-    (n > 0).then(|| median(&mut buf[..n]))
+    peers == 0 || agreeing >= peers.div_ceil(2)
 }
 
 fn nav_stale(now: u64, timestamp: u64) -> bool {
     sources::age(now, timestamp) > CLOSED_NAV_MAX_AGE_SECS
 }
 
-/// True when `price` is more than `max_bps` away from `reference` (> 0).
-/// Never overflows: a reading so far off that the distance can't even be
-/// scaled to bps counts as deviant, so one absurd price drops out of the
-/// median instead of reverting the whole read.
+/// True when `price` is strictly more than `max_bps` away from `reference` (> 0).
+/// Uses exact cross-multiplication without integer-division truncation, and
+/// never overflows so one absurd price drops out instead of reverting.
 fn deviates(price: i128, reference: i128, max_bps: u32) -> bool {
-    match price.abs_diff(reference).checked_mul(BPS as u128) {
-        Some(scaled) => scaled / reference as u128 > max_bps as u128,
-        None => true,
+    let diff = price.abs_diff(reference);
+    let r = reference as u128;
+    let m = max_bps as u128;
+    match (diff.checked_mul(BPS as u128), r.checked_mul(m)) {
+        (Some(lhs), Some(rhs)) => lhs > rhs,
+        (Some(_), None) => false,
+        (None, Some(_)) => true,
+        (None, None) => (diff >> 14) * (BPS as u128) > (r >> 14) * m,
     }
 }
 
@@ -259,5 +312,54 @@ mod test {
         assert!(deviates(103, 100, 200));
         assert!(deviates(97, 100, 200));
         assert!(deviates(i128::MAX, 100, 200));
+        assert!(!deviates(i128::MAX, i128::MAX, 200));
+        assert!(deviates(1, i128::MAX, 200));
+    }
+
+    fn next_u64(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn fuzz_median_and_deviation_invariants() {
+        let mut seed = 0xDEAD_BEEF_9876_5432u64;
+        for _ in 0..2_000 {
+            let len = (next_u64(&mut seed) % super::MAX_SOURCES as u64) as usize + 1;
+            let mut vals = [0i128; super::MAX_SOURCES as usize];
+            for v in &mut vals[..len] {
+                let raw = next_u64(&mut seed) as i128;
+                // Mix normal prices with huge values near i128::MAX
+                *v = match next_u64(&mut seed) % 5 {
+                    0 => i128::MAX - (raw % 10_000),
+                    1 => raw + 1,
+                    _ => (raw % 1_000_000_000_000_000) + 1,
+                };
+            }
+
+            let mut reversed = vals;
+            reversed[..len].reverse();
+            let m1 = median(&mut vals[..len]);
+            let m2 = median(&mut reversed[..len]);
+            assert_eq!(m1, m2, "median must be permutation-invariant");
+            assert!(m1 >= vals[0] && m1 <= vals[len - 1], "median out of bounds");
+
+            // Identical values preserve the constant
+            let c = vals[0];
+            let mut same = [c; super::MAX_SOURCES as usize];
+            assert_eq!(median(&mut same[..len]), c);
+
+            // Deviation invariants: reflexive, overflow-safe, monotonic in max_bps
+            let r = vals[len / 2];
+            let p = vals[0];
+            let b1 = (next_u64(&mut seed) % 5_000) as u32;
+            let b2 = b1 + (next_u64(&mut seed) % 5_001) as u32;
+            assert!(!deviates(r, r, b1));
+            if deviates(p, r, b2) {
+                assert!(deviates(p, r, b1));
+            }
+        }
     }
 }

@@ -446,6 +446,29 @@ fn queue_cannot_move_while_it_has_pending_claims() {
 }
 
 #[test]
+fn market_cannot_move_while_queue_has_pending_claims() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let old_market = Address::generate(&s.env);
+    let new_market = Address::generate(&s.env);
+    s.registry.set_market(&s.tbill, &old_market);
+
+    let busy = MockQueueClient::new(&s.env, &s.env.register(MockQueue, ()));
+    s.registry.set_redemption_queue(&s.tbill, &busy.address);
+    busy.set_pending(&Vec::from_array(&s.env, [1u64]));
+
+    assert_eq!(
+        s.registry.try_set_market(&s.tbill, &new_market),
+        Err(Ok(RegistryError::QueuePending.into()))
+    );
+    s.registry.set_market(&s.tbill, &old_market); // same market: fine
+
+    busy.set_pending(&Vec::new(&s.env));
+    s.registry.set_market(&s.tbill, &new_market);
+    assert_eq!(s.registry.market(&s.tbill), Some(new_market));
+}
+
+#[test]
 fn liquidators_and_kill_switch() {
     let s = setup();
     register(&s, 5_000 * UNIT);

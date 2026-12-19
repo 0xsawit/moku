@@ -13,10 +13,11 @@ use crate::errors::MarketError;
 use crate::types::{MarketState, RateModel};
 
 pub fn validate(r: &RateModel) -> Result<(), MarketError> {
+    let total_bps = r.base_bps as u64 + r.slope1_bps as u64 + r.slope2_bps as u64;
     let ok = r.kink_bps > 0
         && r.kink_bps < 10_000
         && r.reserve_factor_bps <= 5_000
-        && r.base_bps + r.slope1_bps + r.slope2_bps <= 100_000; // max 1000% APR
+        && total_bps <= 100_000; // max 1000% APR
     if ok {
         Ok(())
     } else {
@@ -62,10 +63,20 @@ pub fn borrow_apr_bps(r: &RateModel, util_bps: u32) -> u32 {
     apr as u32
 }
 
-/// borrow APR * utilization * (1 - reserve factor)
-pub fn supply_apr_bps(r: &RateModel, util_bps: u32) -> u32 {
-    let borrow = borrow_apr_bps(r, util_bps) as u64;
-    (borrow * util_bps as u64 * (10_000 - r.reserve_factor_bps as u64) / 100_000_000) as u32
+/// Share of total assets actively accruing interest, in bps (`total_debt / total_assets`).
+/// Differs from `utilization_bps` while frozen debt sits in `in_redemption`.
+pub fn earning_utilization_bps(s: &MarketState) -> u32 {
+    let assets = total_assets(s);
+    if assets <= 0 {
+        return 0;
+    }
+    mul_div_floor(total_debt(s), BPS, assets).min(BPS) as u32
+}
+
+/// borrow APR * earning utilization * (1 - reserve factor)
+pub fn supply_apr_bps(r: &RateModel, borrow_apr_bps: u32, earning_util_bps: u32) -> u32 {
+    (borrow_apr_bps as u64 * earning_util_bps as u64 * (10_000 - r.reserve_factor_bps as u64)
+        / 100_000_000) as u32
 }
 
 /// State after accruing interest up to `now` (pure; the caller stores it).
@@ -111,8 +122,9 @@ mod test {
         assert_eq!(borrow_apr_bps(&r, 8_000), 700); //   7% at the kink
         assert_eq!(borrow_apr_bps(&r, 10_000), 6_000); // 60% at 100%
         // the app design's example: 68.8% util -> 6.16% borrow, 3.81% supply
-        assert_eq!(borrow_apr_bps(&r, 6_880), 616);
-        assert_eq!(supply_apr_bps(&r, 6_880), 381);
+        let borrow = borrow_apr_bps(&r, 6_880);
+        assert_eq!(borrow, 616);
+        assert_eq!(supply_apr_bps(&r, borrow, 6_880), 381);
     }
 
     #[test]

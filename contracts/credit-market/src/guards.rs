@@ -26,10 +26,26 @@ pub fn is_frozen(e: &Env, cfg: &Config, who: &Address, p: &Position) -> bool {
 /// must be authorized on tTBILL (otherwise every transfer in or out fails),
 /// and so must the borrower.
 pub fn not_frozen(e: &Env, cfg: &Config, who: &Address, p: &Position) -> Result<(), MarketError> {
+    not_frozen_for_liquidation(e, cfg, p)?;
+    if !is_authorized(e, &cfg.collateral, who) {
+        return Err(MarketError::AccountFrozen);
+    }
+    Ok(())
+}
+
+/// Liquidation circuit breaker: checks only the market's own SAC authorization
+/// and the issuer's explicit per-position freeze flag (`p.frozen`).
+///
+/// Liquidations transfer tTBILL `market -> liquidator/queue` and never touch
+/// the borrower's trustline. Checking `is_authorized(borrower)` here would let
+/// any borrower with a zero wallet balance delete their own trustline
+/// (`ChangeTrust` limit 0) to make `try_authorized` fail and block liquidations
+/// indefinitely.
+pub fn not_frozen_for_liquidation(e: &Env, cfg: &Config, p: &Position) -> Result<(), MarketError> {
     if !is_authorized(e, &cfg.collateral, &e.current_contract_address()) {
         return Err(MarketError::MarketFrozen);
     }
-    if is_frozen(e, cfg, who, p) {
+    if p.frozen {
         return Err(MarketError::AccountFrozen);
     }
     Ok(())

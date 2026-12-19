@@ -66,3 +66,9 @@ pub fn pushed(e: &Env, asset: &Asset, source_id: u32) -> Option<PriceData> {
 pub fn set_pushed(e: &Env, asset: &Asset, source_id: u32, price: &PriceData) {
     set_persistent(e, &DataKey::Pushed(asset.clone(), source_id), price);
 }
+
+pub fn remove_pushed(e: &Env, asset: &Asset, source_id: u32) {
+    e.storage()
+        .persistent()
+        .remove(&DataKey::Pushed(asset.clone(), source_id));
+}

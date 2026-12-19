@@ -766,15 +766,14 @@ fn debt_left_without_collateral_is_written_off() {
     p.close_factor_bps = 10_000;
     t.registry.admin_set_risk_params(&t.tbill.address, &p);
     t.market.start_auction(&t.liq, &t.borrower);
-    t.market.bid(&t.liq, &t.borrower, &(700 * UNIT)); // takes all 1000 tTBILL
-    let left = t.market.debt_of(&t.borrower);
-    assert!(left > 0);
     let share_price = t.market.share_price();
 
-    // nothing left to sell: closes before the window ends, debt written off
-    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    // Bid takes all 1000 tTBILL: remaining unbacked debt is written off and
+    // the auction closes immediately so no phantom interest can accrue.
+    t.market.bid(&t.liq, &t.borrower, &(700 * UNIT));
     assert_eq!(t.market.debt_of(&t.borrower), 0);
     assert_eq!(t.market.total_debt(), 0);
+    assert_eq!(t.market.auction(&t.borrower), None);
     assert!(t.market.share_price() < share_price); // suppliers absorb it
     let pos = t.market.position(&t.borrower);
     assert_eq!((pos.collateral, pos.status), (0, PositionStatus::Active));
@@ -787,6 +786,24 @@ fn debt_left_without_collateral_is_written_off() {
     let share_price = t.market.share_price();
     advance(&t, 30 * 86_400);
     assert_eq!(t.market.share_price(), share_price);
+}
+
+#[test]
+fn bid_hitting_close_factor_with_empty_collateral_writes_off_bad_debt() {
+    let t = setup();
+    // 1000 tTBILL = 350 tUSDC at 0.35; 700 debt with 50% close factor (max_repay = 350).
+    // At t = 0 (0% bonus), bidding 350 takes all 1000 tTBILL AND reaches max_repay,
+    // which previously closed the auction leaving 350 unbacked debt Active.
+    open_and_drop(&t, 700 * UNIT, 35 * ONE / 100);
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    let share_price = t.market.share_price();
+
+    let out = t.market.bid(&t.liq, &t.borrower, &a.max_repay);
+    assert_eq!(out, 1_000 * UNIT);
+    assert_eq!(t.market.auction(&t.borrower), None);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.total_debt(), 0);
+    assert!(t.market.share_price() < share_price);
 }
 
 #[test]
@@ -805,6 +822,25 @@ fn frozen_or_unpriced_positions_are_not_auctioned() {
         t.market.try_start_auction(&t.liq, &t.borrower),
         err(MarketError::OracleUnavailable)
     );
+}
+
+#[test]
+fn unauthorized_borrower_sac_cannot_block_liquidation() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    // Borrower loses SAC authorization (e.g. removes their own zero-balance
+    // trustline after depositing all tTBILL): must still be liquidatable.
+    t.tbill.set_authorized(&t.borrower, &false);
+
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 60);
+    let out = t.market.bid(&t.liq, &t.borrower, &(100 * UNIT));
+    assert!(out > 0);
+    // Remaining auction can still expire into redemption even without borrower SAC auth
+    advance(&t, 60);
+    assert!(a.end <= t.env.ledger().timestamp());
+    let claim_id = t.market.expire_auction(&t.borrower);
+    assert_eq!(claim_id, 1);
 }
 
 /// Unhealthy position, auction started, window over with no bids.
@@ -1141,6 +1177,46 @@ fn bond_too_small_leaves_bad_debt_for_suppliers() {
 }
 
 #[test]
+fn bad_debt_reduces_reserves_before_suppliers() {
+    let t = setup();
+    let rich = Address::generate(&t.env);
+    t.tbill.set_authorized(&rich, &true);
+    t.tbill.mint(&rich, &(20_000 * UNIT));
+    t.market.deposit_collateral(&rich, &(20_000 * UNIT));
+    // Borrow 9_500 of 10_000 cash -> high utilization (> 80% kink)
+    t.market.borrow(&rich, &(9_500 * UNIT));
+
+    // Accrue 2 years of high interest so uncollected reserves exceed idle cash (500)
+    advance(&t, 2 * YEAR);
+    t.market.accrue();
+    let s_before = t.market.state();
+    assert!(
+        s_before.reserves > s_before.cash,
+        "reserves {} should exceed idle cash {}",
+        s_before.reserves,
+        s_before.cash
+    );
+
+    // Drain bond to 0 (via admin min_bond=0) so cash stays below accrued reserves
+    let mut p = params();
+    p.min_bond = 0;
+    t.registry.admin_set_risk_params(&t.tbill.address, &p);
+    t.registry.withdraw_bond(&t.tbill.address, &(5_000 * UNIT));
+
+    // Full clawback with 0 bond: without reserves write-down, total_assets
+    // (cash - reserves) would go negative and brick supply/withdraw_supply.
+    t.market.set_position_frozen(&rich, &true);
+    t.tbill.clawback(&t.market.address, &(20_000 * UNIT));
+    t.market.reconcile(&rich);
+
+    assert_eq!(t.market.state().reserves, 0);
+    assert!(t.market.share_price() > 0);
+    let shares = t.market.balance(&t.supplier);
+    let withdrawn = t.market.withdraw_supply(&t.supplier, &shares);
+    assert!(withdrawn > 0 && withdrawn < 500 * UNIT);
+}
+
+#[test]
 fn accruing_calls_always_write_the_state() {
     // Found on testnet: a start_auction simulated in the same second as the
     // last accrual had nothing to accrue, so its footprint only read the
@@ -1156,4 +1232,65 @@ fn accruing_calls_always_write_the_state() {
     t.market.accrue(); // same timestamp as the borrow: nothing to accrue
     let writes = t.env.cost_estimate().resources().write_entries;
     assert!(writes >= 1, "accrue wrote {writes} entries");
+}
+
+#[test]
+fn fully_repaid_auction_and_redemption_account_work_without_oracle() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 85 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+
+    // Borrower repays 100% of their debt, then oracle goes stale (> 26 h)
+    t.usdc.mint(&t.borrower, &(10 * UNIT));
+    t.market.repay(&t.borrower, &t.borrower, &(710 * UNIT));
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    advance(&t, 27 * 3_600);
+
+    // Must still close the auction and allow collateral withdrawal without oracle
+    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Active
+    );
+    t.market.withdraw_collateral(&t.borrower, &(1_000 * UNIT));
+
+    // Also check InRedemption: account() works without oracle and supply APR is 0
+    let t2 = setup();
+    let (_, debt) = expire_unsold(&t2, 80 * ONE / 100);
+    assert_eq!(t2.market.rates().1, 0); // all debt is frozen in redemption
+    advance(&t2, 27 * 3_600);
+    let acc = t2.market.account(&t2.borrower);
+    assert_eq!(acc.status, PositionStatus::InRedemption);
+    assert_eq!(acc.collateral, 0);
+    assert_eq!(acc.debt, debt);
+}
+
+#[test]
+fn dust_repay_burning_zero_shares_is_rejected() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(700 * UNIT));
+    advance(&t, YEAR); // borrow_index > INDEX_SCALE
+    t.market.accrue();
+    assert!(t.market.state().borrow_index > INDEX_SCALE);
+
+    // 1 stroop rounds down to 0 debt shares: must be rejected, not kept for free
+    let before = t.usdc_token.balance(&t.borrower);
+    assert_eq!(
+        t.market.try_repay(&t.borrower, &t.borrower, &1),
+        err(MarketError::InvalidAmount)
+    );
+    assert_eq!(t.usdc_token.balance(&t.borrower), before);
+}
+
+#[test]
+fn rate_model_validate_handles_u32_overflow() {
+    let bad = RateModel {
+        base_bps: u32::MAX,
+        slope1_bps: 1,
+        kink_bps: 8_000,
+        slope2_bps: 0,
+        reserve_factor_bps: 1_000,
+    };
+    assert_eq!(interest::validate(&bad), Err(MarketError::InvalidRateModel));
 }

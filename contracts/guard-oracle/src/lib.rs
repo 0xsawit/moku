@@ -34,6 +34,7 @@ pub struct GuardOracle;
 impl GuardOracle {
     pub fn __constructor(e: &Env, owner: Address) {
         ownable::set_owner(e, &owner);
+        storage::bump_instance(e);
     }
 
     /// Adds or replaces an asset. `asset_admin` (the issuer) may later change
@@ -43,6 +44,20 @@ impl GuardOracle {
         storage::bump_instance(e);
         if let Err(err) = config::validate_asset(&asset, &cfg) {
             panic_with_error!(e, err);
+        }
+        // Clear pushed readings for any Push source removed or changed.
+        if let Some(old) = storage::try_cfg(e, &asset) {
+            for src in old.sources.iter() {
+                if let SourceKind::Push(old_push) = &src.kind {
+                    let unchanged = cfg.sources.iter().any(|next| {
+                        next.id == src.id
+                            && matches!(&next.kind, SourceKind::Push(p) if p == old_push)
+                    });
+                    if !unchanged {
+                        storage::remove_pushed(e, &asset, src.id);
+                    }
+                }
+            }
         }
         storage::set_cfg(e, &asset, &cfg);
         storage::set_asset_admin(e, &asset, &asset_admin);
@@ -63,7 +78,12 @@ impl GuardOracle {
     #[only_owner]
     pub fn remove_asset(e: &Env, asset: Asset) {
         storage::bump_instance(e);
-        storage::cfg(e, &asset); // must exist
+        let cfg = storage::cfg(e, &asset); // must exist
+        for src in cfg.sources.iter() {
+            if matches!(src.kind, SourceKind::Push(_)) {
+                storage::remove_pushed(e, &asset, src.id);
+            }
+        }
         storage::remove_cfg(e, &asset);
         let mut assets = storage::assets(e);
         if let Some(i) = assets.first_index_of(&asset) {
@@ -117,11 +137,15 @@ impl GuardOracle {
         } else {
             ownable::enforce_owner_auth(e);
         }
+        let changed = push.publisher != publisher;
         push.publisher = publisher.clone();
         let mut src = cfg.sources.get_unchecked(i);
         src.kind = SourceKind::Push(push);
         cfg.sources.set(i, src);
         storage::set_cfg(e, &asset, &cfg);
+        if changed {
+            storage::remove_pushed(e, &asset, source_id);
+        }
         PublisherSet {
             asset,
             source_id,

@@ -41,14 +41,16 @@ pub fn set_claim(e: &Env, c: &Claim) {
 }
 
 pub fn is_allowed_market(e: &Env, market: &Address) -> bool {
-    e.storage()
-        .persistent()
-        .get(&DataKey::AllowedMarket(market.clone()))
-        .unwrap_or(false)
+    get_persistent(e, &DataKey::AllowedMarket(market.clone())).unwrap_or(false)
 }
 
 pub fn set_allowed_market(e: &Env, market: &Address, allowed: bool) {
-    set_persistent(e, &DataKey::AllowedMarket(market.clone()), &allowed);
+    let key = DataKey::AllowedMarket(market.clone());
+    if allowed {
+        set_persistent(e, &key, &true);
+    } else {
+        e.storage().persistent().remove(&key);
+    }
 }
 
 pub fn pending(e: &Env, asset: &Address) -> Vec<u64> {
