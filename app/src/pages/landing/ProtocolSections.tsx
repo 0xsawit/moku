@@ -34,12 +34,14 @@ const DEMO_SNIPPET = `$ npm run demo
 # 2. Redemption    Zero-bid auction settles in queue (NAV - 0.5%)
 # 3. Reconcile     SAC freeze & clawback repaid via issuer bond`
 
-const RECONCILE_SNIPPET = `// Permissionless recovery after an issuer freeze + SAC clawback
-pub fn reconcile(env: Env, borrower: Address) -> Result<i128, Error> {
-    let deficit = credit_market::shortfall(&env, &borrower)?;
-    let repaid  = issuer_registry::draw_bond(&env, deficit)?;
-    credit_market::credit_lenders(&env, repaid);
-    Ok(repaid)
+const RECONCILE_SNIPPET = `// Issuer-signed recovery after a freeze + SAC clawback
+pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
+    issuer.require_auth();               // issuer picks whose tTBILL it took
+    if !is_frozen(&borrower) { return Err(BorrowerNotFrozen) } // freeze first
+    let taken = booked_collateral - sac.balance(market);       // on-chain shortfall
+    let repaid = clear_debt(&borrower, taken);  // proportional debt cleared
+    cover_from_bond(repaid);                    // issuer bond pays suppliers
+    Ok(taken)
 }`
 
 const DEPLOYED_CONTRACTS = [
@@ -416,7 +418,7 @@ export const ProtocolSections = ({
 					<div className={styles.pillarCol}>
 						<h3 className={styles.pillarTitle}>Bonded issuer backstop</h3>
 						<p className={styles.pillarText}>
-							One permissionless reconcile call draws from the issuer USDC bond
+							One issuer-signed reconcile call draws from the issuer USDC bond
 							after a freeze and clawback.
 						</p>
 						<Link
