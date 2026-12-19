@@ -160,7 +160,7 @@ export const LendActions = ({ l }: { l: Lender }) => {
 				onPercent={fill}
 				disabled={!l.address}
 			/>
-			<KeyValues rows={rows} />
+			<KeyValues boxed={false} rows={rows} />
 			<button
 				type="button"
 				className="btn btn-gold btn-lg"

@@ -18,13 +18,6 @@ const marketStats = (l: Lender) => {
 	const m = l.market
 	return [
 		{
-			label: "Supply APR",
-			value: m ? formatBps(m.supplyAprBps) : dash,
-			tone: "gold" as const,
-		},
-		{ label: "Borrow APR", value: m ? formatBps(m.borrowAprBps) : dash },
-		{ label: "Utilization", value: m ? formatBps(m.utilizationBps, 1) : dash },
-		{
 			label: "Total supplied",
 			value: m ? `${formatTokenWhole(m.totalAssets)} USDC` : dash,
 		},
@@ -32,6 +25,7 @@ const marketStats = (l: Lender) => {
 			label: "Available",
 			value: m ? `${formatTokenWhole(m.available)} USDC` : dash,
 		},
+		{ label: "Utilization", value: m ? formatBps(m.utilizationBps, 1) : dash },
 		{
 			label: "Issuer bond",
 			value: l.issuer ? `${formatTokenWhole(l.issuer.bond)} USDC` : dash,
@@ -39,66 +33,42 @@ const marketStats = (l: Lender) => {
 	]
 }
 
-const Totals = ({ l }: { l: Lender }) => {
+const ModelSummary = ({ l }: { l: Lender }) => {
 	const m = l.market
-	const boxes = [
-		["Total supplied", m ? `${formatTokenWhole(m.totalAssets)} USDC` : dash],
+	const items = [
 		[
 			"Borrowed",
 			m
 				? `${formatTokenWhole(m.totalDebt + m.state.in_redemption)} USDC`
 				: dash,
 		],
-		["Available", m ? `${formatTokenWhole(m.available)} USDC` : dash],
+		["Borrow APR", m ? formatBps(m.borrowAprBps) : dash],
 		["Reserve factor", m ? formatBps(m.rateModel.reserve_factor_bps, 0) : dash],
 	]
 	return (
-		<div className="row">
-			{boxes.map(([label, value]) => (
-				<div key={label} className={`inset ${styles.total}`}>
-					<div className="cap">{label}</div>
-					<div className={`num ${styles.totalValue}`}>{value}</div>
+		<div className={styles.totalsBar}>
+			{items.map(([label, value]) => (
+				<div key={label} className={styles.totalItem}>
+					<span className="cap">{label}</span>
+					<span className={`num ${styles.totalValue}`}>{value}</span>
 				</div>
 			))}
 		</div>
 	)
 }
 
-const Protection = ({ l }: { l: Lender }) => {
-	const p = l.issuer?.params
-	const cards = [
-		{
-			title: "Over-collateralized",
-			text: p
-				? `Borrowers can draw at most ${formatBps(p.max_ltv_bps, 0)} of their tTBILL value. Liquidation starts at ${formatBps(p.liq_threshold_bps, 0)}.`
-				: "Borrowers can only draw part of their tTBILL value.",
-		},
-		{
-			title: "Compliant liquidation",
-			text: "Issuer-approved liquidators buy the collateral in a Dutch auction. If nobody bids, the issuer redeems it at NAV.",
-		},
-		{
-			title: "Issuer bond",
-			text: l.issuer
-				? `If the issuer claws back collateral, its ${formatTokenWhole(l.issuer.bond)} USDC bond repays the debt first.`
-				: "If the issuer claws back collateral, its bond repays the debt first.",
-		},
-	]
+const ProtectionLine = ({ l }: { l: Lender }) => {
+	const maxLtv = l.issuer?.params
+		? formatBps(l.issuer.params.max_ltv_bps, 0)
+		: "70%"
+	const bond = l.issuer
+		? `${formatTokenWhole(l.issuer.bond)} USDC`
+		: "bonded USDC"
 	return (
-		<section className={`glass ${styles.section}`}>
-			<h2 className="panel-title">How your USDC is protected</h2>
-			<div className="row">
-				{cards.map((c, i) => (
-					<div key={c.title} className={`inset ${styles.card}`}>
-						<span className="mono small gold">
-							{String(i + 1).padStart(2, "0")}
-						</span>
-						<span className={styles.cardTitle}>{c.title}</span>
-						<span className="small muted">{c.text}</span>
-					</div>
-				))}
-			</div>
-		</section>
+		<p className={styles.protectionLine}>
+			Protected by {maxLtv} max LTV, allowlisted Dutch auctions, issuer
+			redemption at NAV minus 0.5%, and the {bond} issuer bond.
+		</p>
 	)
 }
 
@@ -140,6 +110,7 @@ const LendPage = () => {
 							</div>
 						)}
 					</section>
+
 					<section className={`glass ${styles.section}`}>
 						<div className={styles.chartHead}>
 							<h2 className="panel-title">Interest rate model</h2>
@@ -160,7 +131,7 @@ const LendPage = () => {
 								</span>
 							</span>
 						</div>
-						<div className={`inset ${styles.chart}`}>
+						<div className={styles.chart}>
 							{m ? (
 								<RateChart
 									model={m.rateModel}
@@ -170,9 +141,10 @@ const LendPage = () => {
 								<div className={styles.chartEmpty}>Loading the rate model…</div>
 							)}
 						</div>
-						<Totals l={l} />
+						<ModelSummary l={l} />
 					</section>
-					<Protection l={l} />
+
+					<ProtectionLine l={l} />
 				</div>
 				<LendActions l={l} />
 			</div>
