@@ -1,58 +1,69 @@
 .header {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 16px;
-	align-items: center;
-	justify-content: space-between;
-	padding: 10px 12px 10px 20px;
-	border-radius: 16px;
+	position: sticky;
+	top: 0;
+	z-index: 40;
+	border-bottom: 1px solid var(--line);
+	background: rgba(7, 9, 13, 0.78);
+	backdrop-filter: blur(20px);
+	-webkit-backdrop-filter: blur(20px);
 }
 
-.left {
-	display: flex;
+.inner {
+	max-width: 1200px;
+	margin: 0 auto;
+	padding: 14px 28px;
+	display: grid;
+	grid-template-columns: auto 1fr auto;
 	align-items: center;
-	gap: 20px;
-	flex-wrap: wrap;
+	gap: 24px;
 }
 
 .logo {
-	display: flex;
+	display: inline-flex;
+	align-items: center;
+	line-height: 0;
+	transition: opacity 160ms var(--ease);
+}
+
+.logo:hover {
+	opacity: 0.86;
 }
 
 .nav {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
+	align-items: center;
+	justify-content: center;
+	gap: 28px;
 }
 
 .tab {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	min-height: 36px;
-	padding: 0 12px;
-	border-radius: 8px;
-	color: var(--tx2);
-	text-decoration: none;
-	font-weight: 500;
+	padding: 6px 2px;
 	font-size: 14px;
+	font-weight: 500;
+	color: var(--tx2);
+	letter-spacing: -0.005em;
+	transition: color 160ms var(--ease);
 }
 
 .tab:hover {
 	color: var(--tx);
 }
 
-.tabIcon {
-	display: flex;
-}
-
 .active {
-	background: rgba(var(--ov), 0.07);
 	color: var(--tx);
 }
 
-.active .tabIcon {
-	color: var(--goldt);
+.active::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -15px;
+	height: 1.5px;
+	background: var(--gold);
 }
 
 .right {
@@ -60,45 +71,51 @@
 	flex-wrap: wrap;
 	gap: 8px;
 	align-items: center;
+	justify-content: flex-end;
 }
 
 .wallet {
-	gap: 10px;
+	gap: 8px;
+	padding-left: 10px;
+	padding-right: 12px;
 }
 
 .avatar {
-	width: 20px;
-	height: 20px;
+	width: 18px;
+	height: 18px;
 	border-radius: 50%;
-	background: linear-gradient(135deg, #e3a92b, #1e3c82);
+	background: linear-gradient(
+		135deg,
+		var(--gold),
+		rgba(255, 255, 255, 0.25)
+	);
+	flex-shrink: 0;
 }
 
-@media (max-width: 640px) {
-	.header {
-		padding: 10px 12px;
+@media (max-width: 820px) {
+	.inner {
+		padding: 12px 18px;
+		grid-template-columns: auto 1fr;
+		gap: 12px 16px;
 	}
+
 	.nav {
+		grid-column: 1 / -1;
 		order: 3;
-		width: 100%;
-		overflow-x: auto;
-		flex-wrap: nowrap;
-	}
-	.tab {
-		padding: 0 10px;
-	}
-}
-
-/* phones: all five tabs fit on one row without scrolling */
-@media (max-width: 520px) {
-	.nav {
 		justify-content: space-between;
-		gap: 0;
+		gap: 8px;
+		padding-top: 8px;
+		border-top: 1px solid var(--line);
+		overflow-x: auto;
 	}
+
 	.tab {
-		padding: 0 8px;
+		padding: 4px 2px 6px;
 		font-size: 13px;
+		white-space: nowrap;
 	}
-	.tabIcon {
-		display: none;
+
+	.active::after {
+		bottom: -1px;
 	}
 }

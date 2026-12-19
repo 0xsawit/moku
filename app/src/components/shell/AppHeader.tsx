@@ -1,38 +1,22 @@
 import { networkStatus } from "@stellar-scaffold/app-lib/format"
 import { connectWallet, profileModal } from "@stellar-scaffold/app-lib/wallet"
-import { type ComponentType } from "react"
 import { Link, NavLink } from "react-router-dom"
 import { TTBILL } from "../../config/deployment"
 import { useWalletAssets } from "../../data/account"
-import { useTheme } from "../../hooks/useTheme"
 import { useWallet } from "../../hooks/useWallet"
 import { shortAddr } from "../../lib/format"
 import { preloadRoute } from "../../routes"
 import { MokuLogo } from "../brand/MokuLogo"
-import {
-	ActivityIcon,
-	BuildingIcon,
-	ChevronDownIcon,
-	DollarIcon,
-	GavelIcon,
-	LayersIcon,
-	MoonIcon,
-	SunIcon,
-	type IconProps,
-} from "../icons"
+import { ChevronDownIcon } from "../icons"
 import styles from "./AppHeader.module.css"
 
-export const WORKSPACES: {
-	to: string
-	label: string
-	Icon: ComponentType<IconProps>
-}[] = [
-	{ to: "/borrow", label: "Borrow", Icon: DollarIcon },
-	{ to: "/lend", label: "Lend", Icon: LayersIcon },
-	{ to: "/issuer", label: "Issuer", Icon: BuildingIcon },
-	{ to: "/liquidate", label: "Liquidate", Icon: GavelIcon },
-	{ to: "/oracle", label: "Oracle", Icon: ActivityIcon },
-]
+export const WORKSPACES = [
+	{ to: "/borrow", label: "Borrow" },
+	{ to: "/lend", label: "Lend" },
+	{ to: "/issuer", label: "Issuer" },
+	{ to: "/liquidate", label: "Liquidate" },
+	{ to: "/oracle", label: "Oracle" },
+] as const
 
 /** Whether the issuer allowlisted this wallet (authorized its trustline). */
 const AccessBadge = ({ address }: { address: string }) => {
@@ -40,13 +24,13 @@ const AccessBadge = ({ address }: { address: string }) => {
 	if (!data) return null
 	if (!data.funded)
 		return (
-			<span className="badge b-warn" title="This account has no XLM yet.">
+			<span className="badge dot b-warn" title="This account has no XLM yet.">
 				Unfunded
 			</span>
 		)
 	if (address === TTBILL.issuer)
 		return (
-			<span className="badge b-gold" title="This wallet issues tTBILL.">
+			<span className="badge dot b-gold" title="This wallet issues tTBILL.">
 				Issuer
 			</span>
 		)
@@ -54,7 +38,7 @@ const AccessBadge = ({ address }: { address: string }) => {
 	if (line?.authorized)
 		return (
 			<span
-				className="badge b-ok"
+				className="badge dot b-ok"
 				title="The issuer authorized this wallet's tTBILL trustline."
 			>
 				Allowlisted
@@ -63,14 +47,17 @@ const AccessBadge = ({ address }: { address: string }) => {
 	if (line?.exists)
 		return (
 			<span
-				className="badge b-warn"
+				className="badge dot b-warn"
 				title="The tTBILL trustline waits for the issuer's authorization."
 			>
 				Awaiting issuer
 			</span>
 		)
 	return (
-		<span className="badge b-dim" title="This wallet has no tTBILL trustline.">
+		<span
+			className="badge dot b-dim"
+			title="This wallet has no tTBILL trustline."
+		>
 			Not allowlisted
 		</span>
 	)
@@ -81,7 +68,7 @@ const WalletControl = () => {
 	const connect = (
 		<button
 			type="button"
-			className="btn btn-gold"
+			className="btn btn-gold btn-pill btn-md"
 			onClick={() => void connectWallet()}
 			disabled={isPending}
 		>
@@ -107,69 +94,57 @@ const WalletControl = () => {
 	return (
 		<>
 			{network.state === "mismatch" && (
-				<span className="badge b-bad" title={network.title}>
+				<span className="badge dot b-bad" title={network.title}>
 					Wrong network
 				</span>
 			)}
 			<AccessBadge address={address} />
 			<button
 				type="button"
-				className={`btn ${styles.wallet}`}
+				className={`btn btn-pill btn-md ${styles.wallet}`}
 				onClick={() => void profileModal()}
 				title={address}
 			>
 				<span aria-hidden="true" className={styles.avatar} />
 				<span className="mono">{shortAddr(address)}</span>
-				<ChevronDownIcon />
+				<ChevronDownIcon size={14} />
 			</button>
 		</>
 	)
 }
 
-export const AppHeader = () => {
-	const { theme, toggleTheme } = useTheme()
-	return (
-		<header className={`glass ${styles.header}`}>
-			<div className={styles.left}>
-				<Link
-					to="/"
-					className={styles.logo}
-					aria-label="Moku home"
-					onMouseEnter={() => preloadRoute("/")}
-					onFocus={() => preloadRoute("/")}
-				>
-					<MokuLogo width={96} />
-				</Link>
-				<nav aria-label="Workspaces" className={styles.nav}>
-					{WORKSPACES.map(({ to, label, Icon }) => (
-						<NavLink
-							key={to}
-							to={to}
-							onMouseEnter={() => preloadRoute(to)}
-							onFocus={() => preloadRoute(to)}
-							className={({ isActive }) =>
-								`${styles.tab} ${isActive ? styles.active : ""}`
-							}
-						>
-							<span className={styles.tabIcon}>
-								<Icon />
-							</span>
-							{label}
-						</NavLink>
-					))}
-				</nav>
-			</div>
+export const AppHeader = () => (
+	<header className={styles.header}>
+		<div className={styles.inner}>
+			<Link
+				to="/"
+				className={styles.logo}
+				aria-label="Moku home"
+				onMouseEnter={() => preloadRoute("/")}
+				onFocus={() => preloadRoute("/")}
+			>
+				<MokuLogo width={96} />
+			</Link>
+
+			<nav aria-label="Workspaces" className={styles.nav}>
+				{WORKSPACES.map(({ to, label }) => (
+					<NavLink
+						key={to}
+						to={to}
+						onMouseEnter={() => preloadRoute(to)}
+						onFocus={() => preloadRoute(to)}
+						className={({ isActive }) =>
+							`${styles.tab} ${isActive ? styles.active : ""}`
+						}
+					>
+						{label}
+					</NavLink>
+				))}
+			</nav>
+
 			<div className={styles.right}>
 				<WalletControl />
-				<button
-					type="button"
-					className="btn btn-icon"
-					aria-label="Switch light or dark theme"
-					onClick={toggleTheme}
-				>
-					{theme === "dark" ? <SunIcon /> : <MoonIcon />}
-				</button>
 			</div>
-		</header>
-	)
-}
+		</div>
+	</header>
+)
