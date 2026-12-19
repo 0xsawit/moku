@@ -1,8 +1,8 @@
 import styles from "./ui.module.css"
 
 /**
- * A labelled track with a knob: borrow limit used, health factor.
- * `fill` is 0..1; `color` is a CSS colour for the filled part.
+ * Minimal read-only flat progress bar: borrow limit used, health factor.
+ * `fill` is 0..1; `color` is a CSS colour for the filled portion.
  */
 export const Meter = ({
 	label,
@@ -19,7 +19,8 @@ export const Meter = ({
 	color?: string
 	noteTone?: "ok" | "warn" | "bad"
 }) => {
-	const pct = `${(Math.max(0, Math.min(1, fill)) * 100).toFixed(1)}%`
+	const clamped = Math.max(0, Math.min(1, fill))
+	const pct = `${(clamped * 100).toFixed(1)}%`
 	return (
 		<div className={styles.meter}>
 			<div className={styles.meterHead}>
@@ -30,19 +31,20 @@ export const Meter = ({
 					</span>
 				)}
 			</div>
-			<div className={`inset ${styles.meterPill}`}>
-				<span className={`mono ${styles.meterValue}`}>{value}</span>
-				<div
-					role="img"
-					aria-label={`${label} ${value}`}
-					className={styles.track}
-				>
-					<span
-						className={styles.trackFill}
-						style={{ width: pct, background: color }}
-					/>
-					<span className={styles.knob} style={{ left: pct }} />
-				</div>
+			<div className={`num ${styles.meterValue}`}>{value}</div>
+			<div
+				role="progressbar"
+				aria-label={label}
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-valuenow={Math.round(clamped * 100)}
+				aria-valuetext={value}
+				className={styles.track}
+			>
+				<span
+					className={styles.trackFill}
+					style={{ width: pct, background: color }}
+				/>
 			</div>
 		</div>
 	)

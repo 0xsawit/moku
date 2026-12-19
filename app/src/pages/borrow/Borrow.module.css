@@ -3,14 +3,14 @@
 	display: flex;
 	flex-wrap: wrap;
 	gap: 24px 28px;
-	align-items: flex-end;
+	align-items: flex-start;
 }
 
 .netRate {
 	flex: 1 1 190px;
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 8px;
 }
 
 .netValueRow {
@@ -81,26 +81,20 @@
 
 .healthTrack {
 	position: relative;
-	height: 5px;
+	width: 100%;
+	height: 4px;
 	border-radius: 999px;
-	background: linear-gradient(
-		90deg,
-		var(--bad) 0%,
-		var(--warn) 22%,
-		var(--ok) 45%,
-		var(--ok) 100%
-	);
-	opacity: 0.85;
+	background: rgba(var(--ov), 0.08);
+	overflow: hidden;
 }
 
-.healthKnob {
+.healthFill {
 	position: absolute;
-	top: -4px;
-	width: 13px;
-	height: 13px;
-	margin-left: -6.5px;
-	border-radius: 50%;
-	background: var(--tx);
-	box-shadow: 0 0 0 3px var(--bg);
-	transition: left 240ms var(--ease);
+	left: 0;
+	top: 0;
+	bottom: 0;
+	border-radius: 999px;
+	transition:
+		width 240ms var(--ease),
+		background-color 200ms var(--ease);
 }
