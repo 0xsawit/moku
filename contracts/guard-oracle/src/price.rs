@@ -312,5 +312,54 @@ mod test {
         assert!(deviates(103, 100, 200));
         assert!(deviates(97, 100, 200));
         assert!(deviates(i128::MAX, 100, 200));
+        assert!(!deviates(i128::MAX, i128::MAX, 200));
+        assert!(deviates(1, i128::MAX, 200));
+    }
+
+    fn next_u64(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn fuzz_median_and_deviation_invariants() {
+        let mut seed = 0xDEAD_BEEF_9876_5432u64;
+        for _ in 0..2_000 {
+            let len = (next_u64(&mut seed) % super::MAX_SOURCES as u64) as usize + 1;
+            let mut vals = [0i128; super::MAX_SOURCES as usize];
+            for v in &mut vals[..len] {
+                let raw = next_u64(&mut seed) as i128;
+                // Mix normal prices with huge values near i128::MAX
+                *v = match next_u64(&mut seed) % 5 {
+                    0 => i128::MAX - (raw % 10_000),
+                    1 => raw + 1,
+                    _ => (raw % 1_000_000_000_000_000) + 1,
+                };
+            }
+
+            let mut reversed = vals;
+            reversed[..len].reverse();
+            let m1 = median(&mut vals[..len]);
+            let m2 = median(&mut reversed[..len]);
+            assert_eq!(m1, m2, "median must be permutation-invariant");
+            assert!(m1 >= vals[0] && m1 <= vals[len - 1], "median out of bounds");
+
+            // Identical values preserve the constant
+            let c = vals[0];
+            let mut same = [c; super::MAX_SOURCES as usize];
+            assert_eq!(median(&mut same[..len]), c);
+
+            // Deviation invariants: reflexive, overflow-safe, monotonic in max_bps
+            let r = vals[len / 2];
+            let p = vals[0];
+            let b1 = (next_u64(&mut seed) % 5_000) as u32;
+            let b2 = b1 + (next_u64(&mut seed) % 5_001) as u32;
+            assert!(!deviates(r, r, b1));
+            if deviates(p, r, b2) {
+                assert!(deviates(p, r, b1));
+            }
+        }
     }
 }
