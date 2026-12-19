@@ -766,15 +766,14 @@ fn debt_left_without_collateral_is_written_off() {
     p.close_factor_bps = 10_000;
     t.registry.admin_set_risk_params(&t.tbill.address, &p);
     t.market.start_auction(&t.liq, &t.borrower);
-    t.market.bid(&t.liq, &t.borrower, &(700 * UNIT)); // takes all 1000 tTBILL
-    let left = t.market.debt_of(&t.borrower);
-    assert!(left > 0);
     let share_price = t.market.share_price();
 
-    // nothing left to sell: closes before the window ends, debt written off
-    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    // Bid takes all 1000 tTBILL: remaining unbacked debt is written off and
+    // the auction closes immediately so no phantom interest can accrue.
+    t.market.bid(&t.liq, &t.borrower, &(700 * UNIT));
     assert_eq!(t.market.debt_of(&t.borrower), 0);
     assert_eq!(t.market.total_debt(), 0);
+    assert_eq!(t.market.auction(&t.borrower), None);
     assert!(t.market.share_price() < share_price); // suppliers absorb it
     let pos = t.market.position(&t.borrower);
     assert_eq!((pos.collateral, pos.status), (0, PositionStatus::Active));
@@ -787,6 +786,24 @@ fn debt_left_without_collateral_is_written_off() {
     let share_price = t.market.share_price();
     advance(&t, 30 * 86_400);
     assert_eq!(t.market.share_price(), share_price);
+}
+
+#[test]
+fn bid_hitting_close_factor_with_empty_collateral_writes_off_bad_debt() {
+    let t = setup();
+    // 1000 tTBILL = 350 tUSDC at 0.35; 700 debt with 50% close factor (max_repay = 350).
+    // At t = 0 (0% bonus), bidding 350 takes all 1000 tTBILL AND reaches max_repay,
+    // which previously closed the auction leaving 350 unbacked debt Active.
+    open_and_drop(&t, 700 * UNIT, 35 * ONE / 100);
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    let share_price = t.market.share_price();
+
+    let out = t.market.bid(&t.liq, &t.borrower, &a.max_repay);
+    assert_eq!(out, 1_000 * UNIT);
+    assert_eq!(t.market.auction(&t.borrower), None);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(t.market.total_debt(), 0);
+    assert!(t.market.share_price() < share_price);
 }
 
 #[test]

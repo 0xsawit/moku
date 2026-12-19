@@ -600,8 +600,15 @@ impl CreditMarket {
         s.booked_collateral -= out;
         a.repaid += repay;
 
-        let debt_after = health::debt(&pos, &s);
-        let closed = a.repaid >= a.max_repay
+        let mut debt_after = health::debt(&pos, &s);
+        if pos.collateral == 0 && debt_after > 0 {
+            s.total_debt_shares -= pos.debt_shares;
+            pos.debt_shares = 0;
+            Self::record_bad_debt(e, &mut s, &borrower, debt_after);
+            debt_after = 0;
+        }
+        let closed = pos.collateral == 0
+            || a.repaid >= a.max_repay
             || health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt_after);
         if closed {
             pos.status = PositionStatus::Active;
