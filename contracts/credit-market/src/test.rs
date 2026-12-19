@@ -1160,6 +1160,46 @@ fn bond_too_small_leaves_bad_debt_for_suppliers() {
 }
 
 #[test]
+fn bad_debt_reduces_reserves_before_suppliers() {
+    let t = setup();
+    let rich = Address::generate(&t.env);
+    t.tbill.set_authorized(&rich, &true);
+    t.tbill.mint(&rich, &(20_000 * UNIT));
+    t.market.deposit_collateral(&rich, &(20_000 * UNIT));
+    // Borrow 9_500 of 10_000 cash -> high utilization (> 80% kink)
+    t.market.borrow(&rich, &(9_500 * UNIT));
+
+    // Accrue 2 years of high interest so uncollected reserves exceed idle cash (500)
+    advance(&t, 2 * YEAR);
+    t.market.accrue();
+    let s_before = t.market.state();
+    assert!(
+        s_before.reserves > s_before.cash,
+        "reserves {} should exceed idle cash {}",
+        s_before.reserves,
+        s_before.cash
+    );
+
+    // Drain bond to 0 (via admin min_bond=0) so cash stays below accrued reserves
+    let mut p = params();
+    p.min_bond = 0;
+    t.registry.admin_set_risk_params(&t.tbill.address, &p);
+    t.registry.withdraw_bond(&t.tbill.address, &(5_000 * UNIT));
+
+    // Full clawback with 0 bond: without reserves write-down, total_assets
+    // (cash - reserves) would go negative and brick supply/withdraw_supply.
+    t.market.set_position_frozen(&rich, &true);
+    t.tbill.clawback(&t.market.address, &(20_000 * UNIT));
+    t.market.reconcile(&rich);
+
+    assert_eq!(t.market.state().reserves, 0);
+    assert!(t.market.share_price() > 0);
+    let shares = t.market.balance(&t.supplier);
+    let withdrawn = t.market.withdraw_supply(&t.supplier, &shares);
+    assert!(withdrawn > 0 && withdrawn < 500 * UNIT);
+}
+
+#[test]
 fn accruing_calls_always_write_the_state() {
     // Found on testnet: a start_auction simulated in the same second as the
     // last accrual had nothing to accrue, so its footprint only read the

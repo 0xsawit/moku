@@ -454,7 +454,7 @@ impl CreditMarket {
         s.total_debt_shares -= cleared;
         let repaid = debt - health::debt(&pos, &s);
         let covered = if repaid > 0 {
-            Self::cover_from_bond(e, &cfg, &borrower, repaid)
+            Self::cover_from_bond(e, &cfg, &borrower, repaid, &mut s)
         } else {
             0
         };
@@ -671,12 +671,8 @@ impl CreditMarket {
             if debt > 0 && emptied {
                 s.total_debt_shares -= pos.debt_shares;
                 pos.debt_shares = 0;
+                Self::record_bad_debt(e, &mut s, &borrower, debt);
                 storage::set_state(e, &s);
-                BadDebt {
-                    borrower: borrower.clone(),
-                    amount: debt,
-                }
-                .publish(e);
             }
             pos.status = PositionStatus::Active;
             storage::set_position(e, &borrower, &pos);
@@ -755,7 +751,7 @@ impl CreditMarket {
         s.in_redemption -= r.debt;
         s.cash += kept;
         if shortfall > 0 {
-            s.cash += Self::cover_from_bond(e, &cfg, &r.borrower, shortfall);
+            s.cash += Self::cover_from_bond(e, &cfg, &r.borrower, shortfall, &mut s);
         }
 
         let mut pos = storage::position(e, &r.borrower);
@@ -938,8 +934,15 @@ impl CreditMarket {
     }
 
     /// Draws up to `amount` tUSDC from the issuer bond into the market and
-    /// returns what was paid; the rest is bad debt (suppliers absorb it).
-    fn cover_from_bond(e: &Env, cfg: &Config, borrower: &Address, amount: i128) -> i128 {
+    /// returns what was paid; the rest is bad debt (reserves absorb first,
+    /// then suppliers).
+    fn cover_from_bond(
+        e: &Env,
+        cfg: &Config,
+        borrower: &Address,
+        amount: i128,
+        s: &mut MarketState,
+    ) -> i128 {
         let market = e.current_contract_address();
         // the market is the calling contract, so its auth for draw_bond is implicit
         let paid = RegistryClient::new(e, &cfg.registry).draw_bond(
@@ -949,13 +952,21 @@ impl CreditMarket {
             &market,
         );
         if paid < amount {
-            BadDebt {
-                borrower: borrower.clone(),
-                amount: amount - paid,
-            }
-            .publish(e);
+            Self::record_bad_debt(e, s, borrower, amount - paid);
         }
         paid
+    }
+
+    /// Absorbs realized bad debt from protocol reserves first so uncollected
+    /// interest reserves never push `total_assets` negative or let
+    /// `claim_reserves` drain suppliers' remaining cash.
+    fn record_bad_debt(e: &Env, s: &mut MarketState, borrower: &Address, amount: i128) {
+        s.reserves -= amount.min(s.reserves);
+        BadDebt {
+            borrower: borrower.clone(),
+            amount,
+        }
+        .publish(e);
     }
 
     /// Sends a redemption surplus to the borrower. If the transfer fails
