@@ -1,5 +1,7 @@
 # Moku
 
+[![CI](https://github.com/0xsawit/moku/actions/workflows/ci.yml/badge.svg)](https://github.com/0xsawit/moku/actions/workflows/ci.yml)
+
 Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https://scaffoldstellar.org) for Stellar Hacks: Full Orbit.
 
 ## Layout
@@ -159,6 +161,15 @@ stellar contract build      # build all contracts to Wasm
 stellar scaffold build      # start local network, deploy, generate TS clients
 npm start                   # watch contracts + run the Vite dev server (local network)
 ```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request, with no secrets and no testnet calls:
+
+- **Contracts:** `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test`
+- **App:** `stellar contract build`, TypeScript clients generated from that Wasm (`scripts/ci/gen-clients.sh`, pointed at the testnet IDs in `deployments/testnet.json`), ESLint, `npm run build`
+
+The testnet demo (`npm run demo`) is not part of CI: it needs funded keys and depends on testnet being up.
 
 ## Version notes
 
