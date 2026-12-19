@@ -14,14 +14,11 @@ pub fn validate_ranges(p: &RiskParams) -> Result<(), RegistryError> {
     let ok = p.max_ltv_bps > 0
         && p.max_ltv_bps < p.liq_threshold_bps
         && p.liq_threshold_bps <= 9_500
-        && p.close_factor_bps >= 1
-        && p.close_factor_bps <= 10_000
+        && (1..=10_000).contains(&p.close_factor_bps)
         && p.max_bonus_bps <= 2_000
-        && p.auction_window_secs >= 60
-        && p.auction_window_secs <= MAX_AUCTION_WINDOW_SECS
+        && (60..=MAX_AUCTION_WINDOW_SECS).contains(&p.auction_window_secs)
         && p.redemption_fee_bps <= 500
-        && p.settle_deadline_secs >= 60
-        && p.settle_deadline_secs <= MAX_SETTLE_DEADLINE_SECS
+        && (60..=MAX_SETTLE_DEADLINE_SECS).contains(&p.settle_deadline_secs)
         && p.borrow_cap >= 0
         && p.min_bond >= 0;
     if ok {

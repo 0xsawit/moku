@@ -309,6 +309,32 @@ fn bond_top_up_and_withdraw_keeps_minimum() {
 }
 
 #[test]
+fn withdraw_bond_refuses_when_inactive_or_queue_has_pending_claims() {
+    let s = setup();
+    register(&s, 7_000 * UNIT);
+
+    s.registry.set_active(&s.tbill, &false);
+    assert_eq!(
+        s.registry.try_withdraw_bond(&s.tbill, &(1_000 * UNIT)),
+        Err(Ok(RegistryError::IssuerInactive))
+    );
+    s.registry.post_bond(&s.tbill, &(1_000 * UNIT));
+    s.registry.set_active(&s.tbill, &true);
+
+    let busy = MockQueueClient::new(&s.env, &s.env.register(MockQueue, ()));
+    s.registry.set_redemption_queue(&s.tbill, &busy.address);
+    busy.set_pending(&Vec::from_array(&s.env, [1u64]));
+    assert_eq!(
+        s.registry.try_withdraw_bond(&s.tbill, &(1_000 * UNIT)),
+        Err(Ok(RegistryError::QueuePending))
+    );
+
+    busy.set_pending(&Vec::new(&s.env));
+    s.registry.withdraw_bond(&s.tbill, &(3_000 * UNIT));
+    assert_eq!(s.registry.bond_balance(&s.tbill), 5_000 * UNIT);
+}
+
+#[test]
 fn only_market_or_queue_can_draw_bond_and_only_to_the_market() {
     let s = setup();
     register(&s, 5_000 * UNIT);

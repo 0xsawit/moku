@@ -2,7 +2,7 @@
 //! address), so one registry can serve many issuers.
 
 pub use moku_types::storage::bump_instance;
-use moku_types::storage::{get_persistent, set_persistent};
+use moku_types::storage::{get_persistent, set_persistent, set_persistent_flag};
 use moku_types::{IssuerInfo, RegistryError, RiskParams};
 use soroban_sdk::{Address, Env, contracttype, panic_with_error};
 
@@ -71,12 +71,7 @@ pub fn is_liquidator(e: &Env, asset: &Address, who: &Address) -> bool {
 }
 
 pub fn set_liquidator(e: &Env, asset: &Address, who: &Address, allowed: bool) {
-    let key = DataKey::Liquidator(asset.clone(), who.clone());
-    if allowed {
-        set_persistent(e, &key, &true);
-    } else {
-        e.storage().persistent().remove(&key);
-    }
+    set_persistent_flag(e, &DataKey::Liquidator(asset.clone(), who.clone()), allowed);
 }
 
 pub fn market(e: &Env, asset: &Address) -> Option<Address> {

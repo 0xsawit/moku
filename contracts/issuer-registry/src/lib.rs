@@ -136,11 +136,11 @@ impl IssuerRegistry {
         if storage::has_issuer(e, &asset) {
             return Err(RegistryError::AlreadyRegistered);
         }
-        if StellarAssetClient::new(e, &asset).admin() != issuer {
-            return Err(RegistryError::NotAssetIssuer);
-        }
         if storage::queue(e, &asset).as_ref() != Some(&redemption_queue) {
             return Err(RegistryError::QueueNotApproved);
+        }
+        if StellarAssetClient::new(e, &asset).admin() != issuer {
+            return Err(RegistryError::NotAssetIssuer);
         }
         params::validate_ranges(&params)?;
         if bond < params.min_bond {
@@ -222,8 +222,14 @@ impl IssuerRegistry {
     pub fn withdraw_bond(e: &Env, asset: Address, amount: i128) -> Result<(), RegistryError> {
         storage::bump_instance(e);
         let info = Self::require_issuer(e, &asset);
+        if !info.active {
+            return Err(RegistryError::IssuerInactive);
+        }
         if amount <= 0 {
             return Err(RegistryError::InvalidAmount);
+        }
+        if storage::queue(e, &asset).is_some_and(|q| Self::has_pending_claims(e, &q, &asset)) {
+            return Err(RegistryError::QueuePending);
         }
 
         let new_balance = storage::bond(e, &asset) - amount;
@@ -275,9 +281,7 @@ impl IssuerRegistry {
         storage::bump_instance(e);
         storage::issuer(e, &asset); // must be registered
         let market = storage::market(e, &asset);
-        let is_market = market.as_ref() == Some(&caller);
-        let is_queue = storage::queue(e, &asset).as_ref() == Some(&caller);
-        if !is_market && !is_queue {
+        if market.as_ref() != Some(&caller) && storage::queue(e, &asset).as_ref() != Some(&caller) {
             return Err(RegistryError::NotMarket);
         }
         if market.as_ref() != Some(&to) {
