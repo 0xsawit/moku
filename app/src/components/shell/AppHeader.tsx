@@ -7,6 +7,7 @@ import { useWalletAssets } from "../../data/account"
 import { useTheme } from "../../hooks/useTheme"
 import { useWallet } from "../../hooks/useWallet"
 import { shortAddr } from "../../lib/format"
+import { preloadRoute } from "../../routes"
 import { MokuLogo } from "../brand/MokuLogo"
 import {
 	ActivityIcon,
@@ -130,7 +131,13 @@ export const AppHeader = () => {
 	return (
 		<header className={`glass ${styles.header}`}>
 			<div className={styles.left}>
-				<Link to="/" className={styles.logo} aria-label="Moku home">
+				<Link
+					to="/"
+					className={styles.logo}
+					aria-label="Moku home"
+					onMouseEnter={() => preloadRoute("/")}
+					onFocus={() => preloadRoute("/")}
+				>
 					<MokuLogo width={96} />
 				</Link>
 				<nav aria-label="Workspaces" className={styles.nav}>
@@ -138,6 +145,8 @@ export const AppHeader = () => {
 						<NavLink
 							key={to}
 							to={to}
+							onMouseEnter={() => preloadRoute(to)}
+							onFocus={() => preloadRoute(to)}
 							className={({ isActive }) =>
 								`${styles.tab} ${isActive ? styles.active : ""}`
 							}

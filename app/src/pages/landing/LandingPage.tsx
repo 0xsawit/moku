@@ -14,6 +14,7 @@ import { useIssuer, useMarket } from "../../data/protocol"
 import { useTheme } from "../../hooks/useTheme"
 import { formatBps, formatTokenWhole } from "../../lib/format"
 import { EXPLORER_URL } from "../../lib/stellar"
+import { preloadRoute } from "../../routes"
 import styles from "./Landing.module.css"
 import { COLUMNS, TILES } from "./mosaic"
 
@@ -82,7 +83,12 @@ const Feature = ({
 			<span className={`mono ${styles.tag}`}>{tag}</span>
 			<h2 className={styles.featureTitle}>{title}</h2>
 			<p className={styles.featureBody}>{text}</p>
-			<Link to={to} className={`btn ${styles.pill}`}>
+			<Link
+				to={to}
+				className={`btn ${styles.pill}`}
+				onMouseEnter={() => preloadRoute(to)}
+				onFocus={() => preloadRoute(to)}
+			>
 				{cta}
 				<span className={styles.pillArrow}>
 					<ArrowRightIcon size={14} />
@@ -147,13 +153,28 @@ const LandingPage = () => {
 									<MokuLogo width={96} />
 								</Link>
 								<nav aria-label="Main" className={styles.nav}>
-									<Link className={styles.tab} to="/borrow">
+									<Link
+										className={styles.tab}
+										to="/borrow"
+										onMouseEnter={() => preloadRoute("/borrow")}
+										onFocus={() => preloadRoute("/borrow")}
+									>
 										Borrow
 									</Link>
-									<Link className={styles.tab} to="/lend">
+									<Link
+										className={styles.tab}
+										to="/lend"
+										onMouseEnter={() => preloadRoute("/lend")}
+										onFocus={() => preloadRoute("/lend")}
+									>
 										Lend
 									</Link>
-									<Link className={styles.tab} to="/issuer">
+									<Link
+										className={styles.tab}
+										to="/issuer"
+										onMouseEnter={() => preloadRoute("/issuer")}
+										onFocus={() => preloadRoute("/issuer")}
+									>
 										Issuers
 									</Link>
 									<a
@@ -175,7 +196,12 @@ const LandingPage = () => {
 								>
 									{theme === "dark" ? <SunIcon /> : <MoonIcon />}
 								</button>
-								<Link className="btn btn-gold" to="/borrow">
+								<Link
+									className="btn btn-gold"
+									to="/borrow"
+									onMouseEnter={() => preloadRoute("/borrow")}
+									onFocus={() => preloadRoute("/borrow")}
+								>
 									Launch app
 								</Link>
 							</div>
@@ -191,7 +217,12 @@ const LandingPage = () => {
 								issuer's allowlist, freeze and clawback enforced on-chain.
 							</p>
 							<div className={styles.ctas}>
-								<Link className="btn btn-gold btn-lg" to="/borrow">
+								<Link
+									className="btn btn-gold btn-lg"
+									to="/borrow"
+									onMouseEnter={() => preloadRoute("/borrow")}
+									onFocus={() => preloadRoute("/borrow")}
+								>
 									Launch app
 								</Link>
 								<a className="btn btn-lg" href="#how">
@@ -363,7 +394,12 @@ const LandingPage = () => {
 						<div key={p.title} className={styles.point}>
 							<span className={styles.pointTitle}>{p.title}</span>
 							<span className="small muted">{p.text}</span>
-							<Link to={p.to} className="small">
+							<Link
+								to={p.to}
+								className="small"
+								onMouseEnter={() => preloadRoute(p.to)}
+								onFocus={() => preloadRoute(p.to)}
+							>
 								Read more →
 							</Link>
 						</div>
@@ -382,7 +418,12 @@ const LandingPage = () => {
 							<span className="mono gold">$</span>
 							<span className="mono">npm run demo</span>
 						</div>
-						<Link className="btn btn-gold btn-lg" to="/borrow">
+						<Link
+							className="btn btn-gold btn-lg"
+							to="/borrow"
+							onMouseEnter={() => preloadRoute("/borrow")}
+							onFocus={() => preloadRoute("/borrow")}
+						>
 							Launch app
 						</Link>
 					</div>

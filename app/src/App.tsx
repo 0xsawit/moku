@@ -1,12 +1,22 @@
-import { useEffect } from "react"
+import { lazy, Suspense, useEffect } from "react"
 import { Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { AppLayout } from "./components/shell/AppLayout"
-import BorrowPage from "./pages/borrow/BorrowPage"
-import IssuerPage from "./pages/issuer/IssuerPage"
-import LandingPage from "./pages/landing/LandingPage"
-import LendPage from "./pages/lend/LendPage"
-import LiquidatePage from "./pages/liquidate/LiquidatePage"
-import OraclePage from "./pages/oracle/OraclePage"
+import {
+	loadBorrowPage,
+	loadIssuerPage,
+	loadLandingPage,
+	loadLendPage,
+	loadLiquidatePage,
+	loadOraclePage,
+	loadWorkspaceShell,
+} from "./routes"
+
+const LandingPage = lazy(loadLandingPage)
+const WorkspaceShell = lazy(loadWorkspaceShell)
+const BorrowPage = lazy(loadBorrowPage)
+const LendPage = lazy(loadLendPage)
+const IssuerPage = lazy(loadIssuerPage)
+const LiquidatePage = lazy(loadLiquidatePage)
+const OraclePage = lazy(loadOraclePage)
 
 /** New page: start at the top, or at the #section the link names. */
 const useScrollOnNavigate = () => {
@@ -27,17 +37,19 @@ const useScrollOnNavigate = () => {
 function App() {
 	useScrollOnNavigate()
 	return (
-		<Routes>
-			<Route path="/" element={<LandingPage />} />
-			<Route element={<AppLayout />}>
-				<Route path="/borrow" element={<BorrowPage />} />
-				<Route path="/lend" element={<LendPage />} />
-				<Route path="/issuer" element={<IssuerPage />} />
-				<Route path="/liquidate" element={<LiquidatePage />} />
-				<Route path="/oracle" element={<OraclePage />} />
-			</Route>
-			<Route path="*" element={<Navigate to="/" replace />} />
-		</Routes>
+		<Suspense fallback={null}>
+			<Routes>
+				<Route path="/" element={<LandingPage />} />
+				<Route element={<WorkspaceShell />}>
+					<Route path="/borrow" element={<BorrowPage />} />
+					<Route path="/lend" element={<LendPage />} />
+					<Route path="/issuer" element={<IssuerPage />} />
+					<Route path="/liquidate" element={<LiquidatePage />} />
+					<Route path="/oracle" element={<OraclePage />} />
+				</Route>
+				<Route path="*" element={<Navigate to="/" replace />} />
+			</Routes>
+		</Suspense>
 	)
 }
 
