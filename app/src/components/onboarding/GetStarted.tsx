@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { TTBILL, TUSDC } from "../../config/deployment"
 import { useWalletAssets } from "../../data/account"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNotification } from "../../hooks/useNotification"
 import { useWallet } from "../../hooks/useWallet"
@@ -56,7 +57,8 @@ export const GetStarted = () => {
 	const next = (["fund", "trust", "tokens"] as const).find((s) => !done[s])
 	if (!next) return null
 
-	const refresh = () => queryClient.invalidateQueries()
+	const refresh = () =>
+		queryClient.invalidateQueries({ queryKey: keys.wallet(address) })
 
 	const runStep = async (step: Step): Promise<boolean> => {
 		setRunning(step)
@@ -68,10 +70,14 @@ export const GetStarted = () => {
 				const missing = [TTBILL, TUSDC].filter(
 					(a) => !w.trustlines[a.code]?.exists,
 				)
-				const outcome = await track("Add trustlines", async (from, sign) => ({
-					value: undefined,
-					hash: await addTrustlines(from, missing, sign),
-				}))
+				const outcome = await track(
+					"Add trustlines",
+					async (from, sign) => ({
+						value: undefined,
+						hash: await addTrustlines(from, missing, sign),
+					}),
+					[keys.wallet(address)],
+				)
 				if (!outcome.ok) return false
 			} else {
 				const res = await requestTestTokens(address)

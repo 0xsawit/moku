@@ -89,6 +89,13 @@ export const runFaucet = async (
 		env.FAUCET_RPC_URL ?? "https://soroban-testnet.stellar.org",
 	)
 
+	// Start issuer account lookup in parallel with the visitor's trustline read
+	// so the common path avoids an extra RPC round-trip.
+	const sourcePromise = server.getAccount(tbillIssuer.publicKey()).then(
+		(account) => ({ ok: true as const, account }),
+		(err: unknown) => ({ ok: false as const, err }),
+	)
+
 	// the visitor's trustlines, straight from the ledger
 	const lines = await server
 		.getLedgerEntries(
@@ -124,7 +131,9 @@ export const runFaucet = async (
 	if (tbill.authorized && sendTbill === 0n && sendUsdc === 0n)
 		return { sent: { tbill: "0", usdc: "0" }, authorized: true }
 
-	const source = await server.getAccount(tbillIssuer.publicKey())
+	const sourceResult = await sourcePromise
+	if (!sourceResult.ok) throw sourceResult.err
+	const source = sourceResult.account
 	const builder = new TransactionBuilder(source, {
 		fee: BASE_FEE,
 		networkPassphrase: Networks.TESTNET,

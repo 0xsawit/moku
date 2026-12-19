@@ -7,6 +7,7 @@ import { KeyValues } from "../../components/ui/Stats"
 import { AddressChip } from "../../components/ui/Token"
 import { deployment, TTBILL } from "../../config/deployment"
 import { type PositionData } from "../../data/account"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { formatToken, formatUsd } from "../../lib/format"
 import { invokeContract } from "../../lib/stellar"
@@ -57,6 +58,7 @@ export const ClawbackModal = ({
 						sign,
 					),
 				}),
+				[keys.holders, keys.market],
 			)
 			if (!taken.ok) return setStep("idle")
 		}
@@ -65,6 +67,12 @@ export const ClawbackModal = ({
 			label: "Reconcile the clawback",
 			contract: "market",
 			build: ({ market }) => market.reconcile({ borrower }),
+			invalidate: [
+				keys.market,
+				keys.issuer,
+				keys.position(borrower),
+				keys.events,
+			],
 		})
 		setStep(booked.ok ? "done" : "reconcile")
 	}

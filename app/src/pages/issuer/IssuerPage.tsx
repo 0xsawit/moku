@@ -11,6 +11,7 @@ import { HeroStat, Money } from "../../components/ui/Stats"
 import { AddressChip } from "../../components/ui/Token"
 import { deployment, TTBILL } from "../../config/deployment"
 import { type PositionData } from "../../data/account"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNotification } from "../../hooks/useNotification"
 import {
@@ -136,16 +137,21 @@ const Holders = ({
 	const inMoku = d.rows.filter((r) => r.position).length
 
 	const authorize = (trustor: string) =>
-		track(`Allowlist ${trustor.slice(0, 4)}…`, async (issuer, sign) => ({
-			value: undefined,
-			hash: await setTrustlineAuthorized(issuer, TTBILL, trustor, true, sign),
-		}))
+		track(
+			`Allowlist ${trustor.slice(0, 4)}…`,
+			async (issuer, sign) => ({
+				value: undefined,
+				hash: await setTrustlineAuthorized(issuer, TTBILL, trustor, true, sign),
+			}),
+			[keys.holders, keys.wallet(trustor)],
+		)
 
 	const setFrozen = (borrower: string, frozen: boolean) =>
 		run({
 			label: `${frozen ? "Freeze" : "Unfreeze"} ${borrower.slice(0, 4)}…`,
 			contract: "market",
 			build: ({ market }) => market.set_position_frozen({ borrower, frozen }),
+			invalidate: [keys.position(borrower)],
 		})
 
 	const addToAllowlist = async (trustor: string) => {
@@ -307,6 +313,7 @@ const Liquidators = ({ d }: { d: IssuerDesk }) => {
 				contract: "registry",
 				build: ({ registry }) =>
 					registry.set_liquidator({ asset: deployment.ttbill, who, allowed }),
+				invalidate: [keys.events, keys.liquidator(who)],
 			})
 		).ok
 	return (
@@ -415,6 +422,13 @@ const Claims = ({ d }: { d: IssuerDesk }) => {
 													contract: "queue",
 													build: ({ queue }) =>
 														queue.settle({ claim_id: claim.id }),
+													invalidate: [
+														keys.claims,
+														keys.market,
+														keys.issuer,
+														keys.positions,
+														keys.allWallets,
+													],
 												})
 											}
 										>

@@ -3,6 +3,7 @@ import { Notice } from "../../components/ui/Notice"
 import { Segmented } from "../../components/ui/Segmented"
 import { KeyValues } from "../../components/ui/Stats"
 import { deployment, ORACLE_ASSET } from "../../config/deployment"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import {
 	formatDuration,
@@ -75,6 +76,7 @@ const NavForm = ({ d }: { d: IssuerDesk }) => {
 					price: nav,
 					timestamp: publishTimestamp(),
 				}),
+			invalidate: [keys.oracle("ttbill"), keys.claims, keys.events],
 		})
 		if (outcome.ok) setInput("")
 	}
@@ -198,6 +200,7 @@ const BondForm = ({ d }: { d: IssuerDesk }) => {
 				kind === "post"
 					? registry.post_bond({ asset, amount })
 					: registry.withdraw_bond({ asset, amount }),
+			invalidate: [keys.issuer, keys.allWallets],
 		})
 		if (outcome.ok) setInput("")
 	}

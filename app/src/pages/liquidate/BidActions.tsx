@@ -6,6 +6,7 @@ import { CheckList, type Check } from "../../components/ui/CheckList"
 import { Modal } from "../../components/ui/Modal"
 import { KeyValues } from "../../components/ui/Stats"
 import { TokenLine } from "../../components/ui/Token"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import {
 	auctionPrice,
@@ -126,6 +127,12 @@ export const BidActions = ({
 			contract: "market",
 			build: ({ market }) =>
 				market.bid({ liquidator, borrower, repay: amount }),
+			invalidate: [
+				keys.position(borrower),
+				keys.market,
+				keys.wallet(liquidator),
+				keys.events,
+			],
 		})
 		if (outcome.ok) {
 			setInput("")

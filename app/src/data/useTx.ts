@@ -1,5 +1,5 @@
 import { type AssembledTransaction } from "@stellar/stellar-sdk/contract"
-import { useQueryClient } from "@tanstack/react-query"
+import { type QueryKey, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useState } from "react"
 import { useNotification } from "../hooks/useNotification"
 import { useWallet } from "../hooks/useWallet"
@@ -17,11 +17,13 @@ export interface ContractTx<T> {
 	/** Which contract is called, for error messages */
 	contract: string
 	build: (clients: Clients) => Promise<AssembledTransaction<T>>
+	/** Query keys to invalidate on success (defaults to all queries). */
+	invalidate?: readonly QueryKey[]
 }
 
 /**
  * Runs wallet transactions: signs, submits, reports the outcome as a toast
- * with an explorer link, and refreshes every query once it lands. One
+ * with an explorer link, and refreshes affected queries once it lands. One
  * transaction at a time; `pending` names the one in flight.
  */
 export const useTx = () => {
@@ -38,6 +40,7 @@ export const useTx = () => {
 				address: string,
 				sign: SignTransaction,
 			) => Promise<{ value: T; hash: string }>,
+			invalidate?: readonly QueryKey[],
 		): Promise<TxOutcome<T>> => {
 			if (!address || watching) {
 				const error = watching
@@ -56,7 +59,15 @@ export const useTx = () => {
 						? { href: `${EXPLORER_URL}/tx/${hash}`, label: "View" }
 						: undefined,
 				)
-				void queryClient.invalidateQueries()
+				if (invalidate) {
+					void Promise.all(
+						invalidate.map((queryKey) =>
+							queryClient.invalidateQueries({ queryKey }),
+						),
+					)
+				} else {
+					void queryClient.invalidateQueries()
+				}
 				return { ok: true, value, hash }
 			} catch (err) {
 				const error = describeError(err)
@@ -72,8 +83,10 @@ export const useTx = () => {
 	/** A contract call built with clients whose source account is the wallet. */
 	const run = useCallback(
 		<T>(tx: ContractTx<T>): Promise<TxOutcome<Unwrapped<T>>> =>
-			track(tx.label, (from, sign) =>
-				send(tx.build(clientsFor(from)), tx.contract, sign),
+			track(
+				tx.label,
+				(from, sign) => send(tx.build(clientsFor(from)), tx.contract, sign),
+				tx.invalidate,
 			),
 		[track],
 	)

@@ -3,6 +3,7 @@ import { ClockIcon } from "../../components/icons"
 import { MarketBar } from "../../components/shell/MarketBar"
 import { HeroStat, Money } from "../../components/ui/Stats"
 import { AddressChip } from "../../components/ui/Token"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNow } from "../../hooks/useNow"
 import { auctionPrice } from "../../lib/auction"
@@ -110,6 +111,7 @@ const LiveAuction = ({
 			label: recovered ? "Close the auction" : "Send to redemption",
 			contract: "market",
 			build: ({ market }) => market.expire_auction({ borrower: p.address }),
+			invalidate: [keys.position(p.address), keys.claims, keys.market],
 		})
 
 	return (
@@ -214,6 +216,7 @@ const Positions = ({
 			contract: "market",
 			build: ({ market }) =>
 				market.start_auction({ keeper: l.address ?? "", borrower }),
+			invalidate: [keys.position(borrower)],
 		}).then((outcome) => {
 			if (outcome.ok) onSelect(borrower)
 		})
@@ -332,6 +335,12 @@ const Queue = ({ l, now }: { l: Liquidator; now: number }) => {
 										contract: "queue",
 										build: ({ queue }) =>
 											queue.force_settle({ claim_id: claim.id }),
+										invalidate: [
+											keys.claims,
+											keys.market,
+											keys.issuer,
+											keys.positions,
+										],
 									})
 								}
 							>
