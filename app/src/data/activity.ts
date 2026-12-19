@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query"
+import { useQueries, useQuery } from "@tanstack/react-query"
 import { type Redemption } from "credit-market"
 import { useMemo } from "react"
 import { type Claim } from "redemption-queue"
@@ -19,9 +19,10 @@ import { keys, REFRESH } from "./protocol"
  * contracts' events (RPC keeps about a week) plus the demo accounts.
  */
 
-export const useEvents = () =>
+export const useEvents = (enabled = true) =>
 	useQuery({
 		queryKey: keys.events,
+		enabled,
 		refetchInterval: REFRESH.slow,
 		staleTime: REFRESH.normal,
 		queryFn: () =>
@@ -96,18 +97,26 @@ const assetKey = (value: unknown): PricePush["asset"] => {
 }
 
 /** Prices pushed by the issuer NAV and the push publishers, oldest first. */
-export const pricePushesIn = (events: ContractEvent[]): PricePush[] =>
-	events
-		.filter(
-			(e) => e.contractId === deployment.oracle && e.name === "price_pushed",
-		)
-		.map((e) => ({
-			asset: assetKey(e.topics[0]),
+export const pricePushesIn = (
+	events: ContractEvent[],
+	onlyAsset?: PricePush["asset"],
+): PricePush[] => {
+	const result: PricePush[] = []
+	for (const e of events) {
+		if (e.contractId !== deployment.oracle || e.name !== "price_pushed")
+			continue
+		const asset = assetKey(e.topics[0])
+		if (onlyAsset && asset !== onlyAsset) continue
+		result.push({
+			asset,
 			sourceId: Number(e.topics[1]),
 			price: BigInt(e.data.price as bigint),
 			timestamp: Number(e.data.timestamp),
 			txHash: e.txHash,
-		}))
+		})
+	}
+	return result
+}
 
 // ------------------------------------------------------------ positions
 
@@ -127,20 +136,34 @@ export const usePositions = (extra?: string) => {
 		return [...set].sort()
 	}, [events.data, extra])
 
-	return useQuery({
-		queryKey: [...keys.positions, candidates],
-		enabled: !events.isPending,
-		refetchInterval: REFRESH.normal,
-		placeholderData: (previous) => previous,
-		queryFn: async (): Promise<PositionData[]> => {
-			const all = await Promise.all(candidates.map(fetchPosition))
-			return all.filter(
-				(p) =>
-					p.collateral > 0n ||
-					p.debt > 0n ||
-					p.status === "InAuction" ||
-					p.status === "InRedemption",
-			)
+	return useQueries({
+		queries: candidates.map((address) => ({
+			queryKey: keys.position(address),
+			refetchInterval: REFRESH.normal,
+			queryFn: () => fetchPosition(address),
+		})),
+		combine: (results) => {
+			const data: PositionData[] = []
+			let anyPending = false
+			let anySuccess = false
+			for (const r of results) {
+				if (r.isPending) anyPending = true
+				if (r.isSuccess) anySuccess = true
+				const p = r.data
+				if (
+					p &&
+					(p.collateral > 0n ||
+						p.debt > 0n ||
+						p.status === "InAuction" ||
+						p.status === "InRedemption")
+				) {
+					data.push(p)
+				}
+			}
+			return {
+				data,
+				isPending: !anySuccess && anyPending,
+			}
 		},
 	})
 }

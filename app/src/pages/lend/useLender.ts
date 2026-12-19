@@ -11,7 +11,7 @@ import { SHARE_PRICE_SCALE } from "../../lib/units"
  * events. Undefined when there are none, e.g. mkUSDC received by transfer.
  */
 const useNetDeposited = (address: string | undefined) => {
-	const events = useEvents()
+	const events = useEvents(Boolean(address))
 	return useMemo(() => {
 		if (!address || !events.data) return undefined
 		let net = 0n

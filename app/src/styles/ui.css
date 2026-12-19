@@ -291,6 +291,11 @@
 	color: var(--tx3);
 }
 
+.tbl tbody tr {
+	content-visibility: auto;
+	contain-intrinsic-size: 0 56px;
+}
+
 .tbl td {
 	padding: 14px 20px;
 	border-top: 1px solid var(--line);

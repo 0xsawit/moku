@@ -1,4 +1,8 @@
-import { allowHttp, networkPassphrase, rpcUrl } from "@stellar-scaffold/app-lib"
+import {
+	allowHttp,
+	networkPassphrase,
+	rpcUrl,
+} from "@stellar-scaffold/app-lib/env"
 import { Client as MarketClient } from "credit-market"
 import { Client as OracleClient } from "guard-oracle"
 import { Client as RegistryClient } from "issuer-registry"

@@ -1,4 +1,4 @@
-import { connectWallet } from "@stellar-scaffold/app-lib"
+import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { GetStarted } from "../../components/onboarding/GetStarted"
@@ -8,6 +8,7 @@ import { Meter } from "../../components/ui/Meter"
 import { Notice } from "../../components/ui/Notice"
 import { HeroStat, Money } from "../../components/ui/Stats"
 import { MOCK_FUND_YIELD_BPS } from "../../config/deployment"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import {
 	formatBps,
@@ -195,6 +196,7 @@ const StatusNotice = ({ b }: { b: Borrower }) => {
 								label: "Claim surplus",
 								contract: "market",
 								build: ({ market }) => market.claim_surplus({ to }),
+								invalidate: [keys.market, keys.position(to), keys.wallet(to)],
 							})
 						}
 					>

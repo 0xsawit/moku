@@ -11,8 +11,10 @@ import { HeroStat, Money } from "../../components/ui/Stats"
 import { AddressChip } from "../../components/ui/Token"
 import { deployment, TTBILL } from "../../config/deployment"
 import { type PositionData } from "../../data/account"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNotification } from "../../hooks/useNotification"
+import { useNow } from "../../hooks/useNow"
 import {
 	formatBps,
 	formatDuration,
@@ -38,8 +40,12 @@ const marketStats = (d: IssuerDesk) => {
 	const cfg = d.oracle?.cfg
 	const source = cfg && navSource(cfg)
 	const nav = d.oracle?.detail.readings.find((r) => r.id === source?.id)
-	const allowlisted = d.rows.filter((r) => r.holder?.authorized).length
-	const frozen = d.rows.filter((r) => r.position?.frozen).length
+	let allowlisted = 0
+	let frozen = 0
+	for (const r of d.rows) {
+		if (r.holder?.authorized) allowlisted++
+		if (r.position?.frozen) frozen++
+	}
 	return [
 		{
 			label: "NAV / share",
@@ -136,16 +142,21 @@ const Holders = ({
 	const inMoku = d.rows.filter((r) => r.position).length
 
 	const authorize = (trustor: string) =>
-		track(`Allowlist ${trustor.slice(0, 4)}…`, async (issuer, sign) => ({
-			value: undefined,
-			hash: await setTrustlineAuthorized(issuer, TTBILL, trustor, true, sign),
-		}))
+		track(
+			`Allowlist ${trustor.slice(0, 4)}…`,
+			async (issuer, sign) => ({
+				value: undefined,
+				hash: await setTrustlineAuthorized(issuer, TTBILL, trustor, true, sign),
+			}),
+			[keys.holders, keys.wallet(trustor)],
+		)
 
 	const setFrozen = (borrower: string, frozen: boolean) =>
 		run({
 			label: `${frozen ? "Freeze" : "Unfreeze"} ${borrower.slice(0, 4)}…`,
 			contract: "market",
 			build: ({ market }) => market.set_position_frozen({ borrower, frozen }),
+			invalidate: [keys.position(borrower)],
 		})
 
 	const addToAllowlist = async (trustor: string) => {
@@ -307,6 +318,7 @@ const Liquidators = ({ d }: { d: IssuerDesk }) => {
 				contract: "registry",
 				build: ({ registry }) =>
 					registry.set_liquidator({ asset: deployment.ttbill, who, allowed }),
+				invalidate: [keys.events, keys.liquidator(who)],
 			})
 		).ok
 	return (
@@ -366,9 +378,9 @@ const Liquidators = ({ d }: { d: IssuerDesk }) => {
 
 const Claims = ({ d }: { d: IssuerDesk }) => {
 	const { run, busy } = useTx()
+	const now = useNow(15_000, d.claims.length > 0)
 	if (d.claims.length === 0) return null
 	const deadline = Number(d.issuer?.params.settle_deadline_secs ?? 0n)
-	const now = Date.now() / 1000
 	return (
 		<section className="glass panel-table">
 			<div className="panel-head">
@@ -415,6 +427,13 @@ const Claims = ({ d }: { d: IssuerDesk }) => {
 													contract: "queue",
 													build: ({ queue }) =>
 														queue.settle({ claim_id: claim.id }),
+													invalidate: [
+														keys.claims,
+														keys.market,
+														keys.issuer,
+														keys.positions,
+														keys.allWallets,
+													],
 												})
 											}
 										>

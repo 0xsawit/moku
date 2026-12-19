@@ -1,5 +1,8 @@
 import { StrKey } from "@stellar/stellar-sdk"
-import { onWalletChange, signTransaction } from "@stellar-scaffold/app-lib"
+import {
+	onWalletChange,
+	signTransaction,
+} from "@stellar-scaffold/app-lib/wallet"
 import { createContext, useEffect, useMemo, useState } from "react"
 
 export interface WalletContextType {

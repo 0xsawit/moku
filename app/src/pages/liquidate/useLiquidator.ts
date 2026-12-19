@@ -5,7 +5,7 @@ import {
 	useIsLiquidator,
 	useWalletAssets,
 } from "../../data/account"
-import { useClaims, usePositions } from "../../data/activity"
+import { type ClaimData, useClaims, usePositions } from "../../data/activity"
 import { useCollateralPrice, useIssuer, useMarket } from "../../data/protocol"
 import { useWallet } from "../../hooks/useWallet"
 import { viewPosition } from "../../lib/risk"
@@ -36,6 +36,10 @@ const RANK: Record<Watch, number> = {
 	"In redemption": 4,
 	Healthy: 5,
 }
+
+const EMPTY_CLAIMS: ClaimData[] = []
+
+const cmpBigAsc = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0)
 
 /** Everything the Liquidate workspace reads, combined. */
 export const useLiquidator = () => {
@@ -81,9 +85,11 @@ export const useLiquidator = () => {
 		return list.sort(
 			(a, b) =>
 				RANK[a.watch] - RANK[b.watch] ||
-				Number((a.healthFactor ?? 0n) - (b.healthFactor ?? 0n)),
+				cmpBigAsc(a.healthFactor ?? 0n, b.healthFactor ?? 0n),
 		)
 	}, [positions.data, params, price])
+
+	const auctions = useMemo(() => rows.filter((r) => r.position.auction), [rows])
 
 	return {
 		address,
@@ -94,8 +100,8 @@ export const useLiquidator = () => {
 		priceOk: price > 0n,
 		rows,
 		rowsLoading: positions.isPending,
-		auctions: rows.filter((r) => r.position.auction),
-		claims: claims.data ?? [],
+		auctions,
+		claims: claims.data ?? EMPTY_CLAIMS,
 		isLiquidator: approved.data === true,
 		usdc: wallet.data?.trustlines[TUSDC.code],
 		tbill: wallet.data?.trustlines[TTBILL.code],

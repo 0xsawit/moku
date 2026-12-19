@@ -3,7 +3,9 @@ import { Notice } from "../../components/ui/Notice"
 import { Segmented } from "../../components/ui/Segmented"
 import { KeyValues } from "../../components/ui/Stats"
 import { deployment, ORACLE_ASSET } from "../../config/deployment"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
+import { useNow } from "../../hooks/useNow"
 import {
 	formatDuration,
 	formatNumber,
@@ -36,7 +38,7 @@ const NavForm = ({ d }: { d: IssuerDesk }) => {
 	const reading = d.oracle?.detail.readings.find((r) => r.id === source?.id)
 	const previous = reading?.price
 	const nav = parseAmount(input, 14)
-	const now = Date.now() / 1000
+	const now = useNow(15_000, Boolean(reading))
 	const age = reading ? now - Number(reading.timestamp) : undefined
 	// fresh for open-market hours (the source's max age), and for the
 	// closed-market price and redemptions (96 h)
@@ -75,6 +77,7 @@ const NavForm = ({ d }: { d: IssuerDesk }) => {
 					price: nav,
 					timestamp: publishTimestamp(),
 				}),
+			invalidate: [keys.oracle("ttbill"), keys.claims, keys.events],
 		})
 		if (outcome.ok) setInput("")
 	}
@@ -198,6 +201,7 @@ const BondForm = ({ d }: { d: IssuerDesk }) => {
 				kind === "post"
 					? registry.post_bond({ asset, amount })
 					: registry.withdraw_bond({ asset, amount }),
+			invalidate: [keys.issuer, keys.allWallets],
 		})
 		if (outcome.ok) setInput("")
 	}

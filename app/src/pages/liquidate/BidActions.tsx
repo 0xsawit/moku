@@ -1,4 +1,4 @@
-import { connectWallet } from "@stellar-scaffold/app-lib"
+import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { GavelIcon, WalletIcon } from "../../components/icons"
 import { AmountInput } from "../../components/ui/AmountInput"
@@ -6,7 +6,9 @@ import { CheckList, type Check } from "../../components/ui/CheckList"
 import { Modal } from "../../components/ui/Modal"
 import { KeyValues } from "../../components/ui/Stats"
 import { TokenLine } from "../../components/ui/Token"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
+import { useNow } from "../../hooks/useNow"
 import {
 	auctionPrice,
 	bonusAt,
@@ -39,11 +41,9 @@ const toneOf = (hf: bigint) => {
 export const BidActions = ({
 	l,
 	row,
-	now,
 }: {
 	l: Liquidator
 	row: WatchRow | undefined
-	now: number
 }) => {
 	const [input, setInput] = useState("")
 	const [confirming, setConfirming] = useState(false)
@@ -51,6 +51,7 @@ export const BidActions = ({
 
 	const p = row?.position
 	const a = p?.auction
+	const now = useNow(1000, Boolean(a))
 	const params = l.params
 	const wallet = l.usdc?.balance ?? 0n
 	const canSign = Boolean(l.address) && !l.watching
@@ -126,6 +127,12 @@ export const BidActions = ({
 			contract: "market",
 			build: ({ market }) =>
 				market.bid({ liquidator, borrower, repay: amount }),
+			invalidate: [
+				keys.position(borrower),
+				keys.market,
+				keys.wallet(liquidator),
+				keys.events,
+			],
 		})
 		if (outcome.ok) {
 			setInput("")

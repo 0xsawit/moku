@@ -1,9 +1,10 @@
-import { connectWallet } from "@stellar-scaffold/app-lib"
+import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { AmountInput } from "../../components/ui/AmountInput"
 import { Segmented } from "../../components/ui/Segmented"
 import { KeyValues, type KeyValue } from "../../components/ui/Stats"
 import { TokenLine } from "../../components/ui/Token"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { formatBps, formatToken, formatUsd } from "../../lib/format"
 import { supplyAprBps } from "../../lib/rates"
@@ -99,18 +100,26 @@ export const LendActions = ({ l }: { l: Lender }) => {
 	const submit = async () => {
 		if (!amount || !l.address) return
 		const who = l.address
+		const invalidate = [
+			keys.market,
+			keys.supplier(who),
+			keys.wallet(who),
+			keys.events,
+		]
 		const outcome =
 			tab === "Supply"
 				? await run({
 						label: `Supply ${formatToken(amount)} USDC`,
 						contract: "market",
 						build: ({ market }) => market.supply({ from: who, amount }),
+						invalidate,
 					})
 				: await run({
 						label: `Withdraw ${formatToken(amount)} USDC`,
 						contract: "market",
 						build: ({ market }) =>
 							market.withdraw_supply({ to: who, shares: sharesFor(amount) }),
+						invalidate,
 					})
 		if (outcome.ok) {
 			setInput("")

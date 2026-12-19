@@ -1,4 +1,4 @@
-import { connectWallet } from "@stellar-scaffold/app-lib"
+import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { WalletIcon } from "../../components/icons"
 import { AmountInput } from "../../components/ui/AmountInput"
@@ -7,6 +7,7 @@ import { Modal } from "../../components/ui/Modal"
 import { Segmented } from "../../components/ui/Segmented"
 import { KeyValues, type KeyValue } from "../../components/ui/Stats"
 import { TokenLine, type TokenSymbol } from "../../components/ui/Token"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import {
 	formatBps,
@@ -323,6 +324,7 @@ export const BorrowActions = ({
 						return market.withdraw_collateral({ to: who, amount })
 				}
 			},
+			invalidate: [keys.market, keys.position(who), keys.wallet(who)],
 		})
 		if (outcome.ok) {
 			setConfirming(false)

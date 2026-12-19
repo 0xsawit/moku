@@ -14,8 +14,8 @@ import {
 	allowHttp,
 	networkPassphrase,
 	rpcUrl,
-	type signTransaction as kitSignTransaction,
-} from "@stellar-scaffold/app-lib"
+} from "@stellar-scaffold/app-lib/env"
+import { type signTransaction as kitSignTransaction } from "@stellar-scaffold/app-lib/wallet"
 import { type ClassicAsset } from "../config/deployment"
 import { simulationError, TxError } from "./errors"
 

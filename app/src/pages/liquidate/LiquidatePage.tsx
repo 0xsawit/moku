@@ -1,8 +1,9 @@
-import { useState } from "react"
+import { memo, useState } from "react"
 import { ClockIcon } from "../../components/icons"
 import { MarketBar } from "../../components/shell/MarketBar"
 import { HeroStat, Money } from "../../components/ui/Stats"
 import { AddressChip } from "../../components/ui/Token"
+import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNow } from "../../hooks/useNow"
 import { auctionPrice } from "../../lib/auction"
@@ -70,16 +71,15 @@ const marketStats = (l: Liquidator) => {
 const LiveAuction = ({
 	l,
 	row,
-	now,
 }: {
 	l: Liquidator
 	row: WatchRow | undefined
-	now: number
 }) => {
 	const { run, busy } = useTx()
 	const p = row?.position
 	const a = p?.auction
 	const params = l.params
+	const now = useNow(1000, Boolean(a))
 
 	if (!p || !a || !params)
 		return (
@@ -110,6 +110,7 @@ const LiveAuction = ({
 			label: recovered ? "Close the auction" : "Send to redemption",
 			contract: "market",
 			build: ({ market }) => market.expire_auction({ borrower: p.address }),
+			invalidate: [keys.position(p.address), keys.claims, keys.market],
 		})
 
 	return (
@@ -198,103 +199,109 @@ const LiveAuction = ({
 	)
 }
 
-const Positions = ({
-	l,
-	selected,
-	onSelect,
-}: {
-	l: Liquidator
-	selected: string | undefined
-	onSelect: (address: string) => void
-}) => {
-	const { run, busy } = useTx()
-	const start = (borrower: string) =>
-		run({
-			label: `Start auction for ${shortAddr(borrower)}`,
-			contract: "market",
-			build: ({ market }) =>
-				market.start_auction({ keeper: l.address ?? "", borrower }),
-		}).then((outcome) => {
-			if (outcome.ok) onSelect(borrower)
-		})
+const Positions = memo(
+	({
+		l,
+		selected,
+		onSelect,
+	}: {
+		l: Liquidator
+		selected: string | undefined
+		onSelect: (address: string) => void
+	}) => {
+		const { run, busy } = useTx()
+		const start = (borrower: string) =>
+			run({
+				label: `Start auction for ${shortAddr(borrower)}`,
+				contract: "market",
+				build: ({ market }) =>
+					market.start_auction({ keeper: l.address ?? "", borrower }),
+				invalidate: [keys.position(borrower)],
+			}).then((outcome) => {
+				if (outcome.ok) onSelect(borrower)
+			})
 
-	return (
-		<section className="glass panel-table">
-			<div className="panel-head">
-				<h2 className="panel-title">Positions to watch</h2>
-				<span className="small dim">Anyone can start an auction</span>
-			</div>
-			<div className="table-scroll">
-				<table className="tbl">
-					<thead>
-						<tr>
-							<th className="cap">Wallet</th>
-							<th className="cap r">Health</th>
-							<th className="cap r">Debt</th>
-							<th className="cap r">Collateral</th>
-							<th className="cap">Status</th>
-							<th className="cap r">Action</th>
-						</tr>
-					</thead>
-					<tbody>
-						{l.rows.length === 0 && (
+		return (
+			<section className="glass panel-table">
+				<div className="panel-head">
+					<h2 className="panel-title">Positions to watch</h2>
+					<span className="small dim">Anyone can start an auction</span>
+				</div>
+				<div className="table-scroll">
+					<table className="tbl">
+						<thead>
 							<tr>
-								<td colSpan={6} className="empty">
-									{l.rowsLoading ? "Loading positions…" : "No open borrows."}
-								</td>
+								<th className="cap">Wallet</th>
+								<th className="cap r">Health</th>
+								<th className="cap r">Debt</th>
+								<th className="cap r">Collateral</th>
+								<th className="cap">Status</th>
+								<th className="cap r">Action</th>
 							</tr>
-						)}
-						{l.rows.map(({ position: p, healthFactor: hf, watch }) => (
-							<tr
-								key={p.address}
-								className={selected === p.address ? styles.selected : undefined}
-							>
-								<td>
-									<AddressChip address={p.address} />
-								</td>
-								<td
-									className={`mono r ${hf !== undefined ? healthTone(hf) : ""}`}
+						</thead>
+						<tbody>
+							{l.rows.length === 0 && (
+								<tr>
+									<td colSpan={6} className="empty">
+										{l.rowsLoading ? "Loading positions…" : "No open borrows."}
+									</td>
+								</tr>
+							)}
+							{l.rows.map(({ position: p, healthFactor: hf, watch }) => (
+								<tr
+									key={p.address}
+									className={
+										selected === p.address ? styles.selected : undefined
+									}
 								>
-									{hf !== undefined ? formatHealth(hf) : dash}
-								</td>
-								<td className="mono r">{formatToken(p.debt)}</td>
-								<td className="mono r">{formatToken(p.collateral)}</td>
-								<td>
-									<span className={`badge ${BADGE[watch]}`}>{watch}</span>
-								</td>
-								<td className="r">
-									{watch === "In auction" ? (
-										<button
-											type="button"
-											className="btn btn-sm"
-											onClick={() => onSelect(p.address)}
-										>
-											View
-										</button>
-									) : watch === "Liquidatable" ? (
-										<button
-											type="button"
-											className="btn btn-sm btn-gold"
-											disabled={busy}
-											onClick={() => void start(p.address)}
-										>
-											Start auction
-										</button>
-									) : (
-										<span className="dim">{dash}</span>
-									)}
-								</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			</div>
-		</section>
-	)
-}
+									<td>
+										<AddressChip address={p.address} />
+									</td>
+									<td
+										className={`mono r ${hf !== undefined ? healthTone(hf) : ""}`}
+									>
+										{hf !== undefined ? formatHealth(hf) : dash}
+									</td>
+									<td className="mono r">{formatToken(p.debt)}</td>
+									<td className="mono r">{formatToken(p.collateral)}</td>
+									<td>
+										<span className={`badge ${BADGE[watch]}`}>{watch}</span>
+									</td>
+									<td className="r">
+										{watch === "In auction" ? (
+											<button
+												type="button"
+												className="btn btn-sm"
+												onClick={() => onSelect(p.address)}
+											>
+												View
+											</button>
+										) : watch === "Liquidatable" ? (
+											<button
+												type="button"
+												className="btn btn-sm btn-gold"
+												disabled={busy}
+												onClick={() => void start(p.address)}
+											>
+												Start auction
+											</button>
+										) : (
+											<span className="dim">{dash}</span>
+										)}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			</section>
+		)
+	},
+)
 
-const Queue = ({ l, now }: { l: Liquidator; now: number }) => {
+const Queue = ({ l }: { l: Liquidator }) => {
 	const { run, busy } = useTx()
+	const now = useNow(1000, l.claims.length > 0)
 	const deadline = Number(l.params?.settle_deadline_secs ?? 0n)
 	return (
 		<section id="queue" className={`glass ${styles.section}`}>
@@ -332,6 +339,12 @@ const Queue = ({ l, now }: { l: Liquidator; now: number }) => {
 										contract: "queue",
 										build: ({ queue }) =>
 											queue.force_settle({ claim_id: claim.id }),
+										invalidate: [
+											keys.claims,
+											keys.market,
+											keys.issuer,
+											keys.positions,
+										],
 									})
 								}
 							>
@@ -347,12 +360,15 @@ const Queue = ({ l, now }: { l: Liquidator; now: number }) => {
 
 const LiquidatePage = () => {
 	const l = useLiquidator()
-	const now = useNow()
 	const [picked, setPicked] = useState<string>()
 	const selected =
 		l.auctions.find((r) => r.position.address === picked) ?? l.auctions[0]
-	const liquidatable = l.rows.filter((r) => r.watch === "Liquidatable").length
-	const near = l.rows.filter((r) => r.watch === "Watch").length
+	let liquidatable = 0
+	let near = 0
+	for (const r of l.rows) {
+		if (r.watch === "Liquidatable") liquidatable++
+		else if (r.watch === "Watch") near++
+	}
 
 	return (
 		<>
@@ -377,20 +393,15 @@ const LiquidatePage = () => {
 			</section>
 			<div className="columns">
 				<div className="col-main">
-					<LiveAuction l={l} row={selected} now={now} />
+					<LiveAuction l={l} row={selected} />
 					<Positions
 						l={l}
 						selected={selected?.position.address}
 						onSelect={setPicked}
 					/>
-					<Queue l={l} now={now} />
+					<Queue l={l} />
 				</div>
-				<BidActions
-					key={selected?.position.address}
-					l={l}
-					row={selected}
-					now={now}
-				/>
+				<BidActions key={selected?.position.address} l={l} row={selected} />
 			</div>
 		</>
 	)

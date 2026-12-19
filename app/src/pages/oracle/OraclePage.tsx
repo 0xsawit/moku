@@ -1,11 +1,11 @@
-import { type SourceReading } from "guard-oracle"
+import { type SourceCfg, type SourceReading } from "guard-oracle"
 import { useMemo, useState } from "react"
 import { ExternalIcon } from "../../components/icons"
 import { MarketBar } from "../../components/shell/MarketBar"
 import { Segmented } from "../../components/ui/Segmented"
 import { HeroStat, KeyValues } from "../../components/ui/Stats"
 import { deployment } from "../../config/deployment"
-import { type PricePush, pricePushesIn, useEvents } from "../../data/activity"
+import { pricePushesIn, useEvents } from "../../data/activity"
 import { type OracleData, useOracle } from "../../data/protocol"
 import { useNow } from "../../hooks/useNow"
 import { formatAge, formatPrice, shortAddr, timeAgo } from "../../lib/format"
@@ -53,22 +53,27 @@ const SplitPrice = ({ price }: { price: bigint }) => {
 const maxDeviation = (o: OracleData) => {
 	const median = usedMedian(o.detail.readings)
 	if (!median) return undefined
-	return Math.max(
-		0,
-		...o.detail.readings
-			.filter((r) => r.status.tag === "Used" && r.price !== undefined)
-			.map((r) => Math.abs(bpsFrom(r.price as bigint, median))),
-	)
+	let max = 0
+	for (const r of o.detail.readings) {
+		if (r.status.tag !== "Used" || r.price === undefined) continue
+		const d = Math.abs(bpsFrom(r.price, median))
+		if (d > max) max = d
+	}
+	return max
 }
 
-const ruleFor = (o: OracleData, r: SourceReading, now: number) => {
-	const src = o.cfg.sources.find((s) => s.id === r.id)
+const ruleFor = (
+	o: OracleData,
+	r: SourceReading,
+	src: SourceCfg | undefined,
+	now: number,
+) => {
 	if (!src) return dash
 	const age = formatSpan(Number(src.max_age_secs))
 	const dev = o.cfg.max_deviation_bps
 	switch (r.status.tag) {
 		case "Used":
-			return !o.detail.market_open && src && isNav(src)
+			return !o.detail.market_open && isNav(src)
 				? `NAV under ${formatSpan(CLOSED_NAV_MAX_AGE_SECS)} old, minus ${o.cfg.closed_haircut_bps / 100}%`
 				: `Fresh, within ${dev} bps`
 		case "Stale":
@@ -86,11 +91,11 @@ const ruleFor = (o: OracleData, r: SourceReading, now: number) => {
 	}
 }
 
-const eventText = (e: ContractEvent, o: OracleData | undefined) => {
+const eventText = (e: ContractEvent, sourcesById: Map<number, SourceCfg>) => {
 	switch (e.name) {
 		case "price_pushed": {
 			const id = Number(e.topics[1])
-			const src = o?.cfg.sources.find((s) => s.id === id)
+			const src = sourcesById.get(id)
 			const name = src ? sourceLabel(src).name : `Source ${id}`
 			const price = formatPrice(BigInt(e.data.price as bigint))
 			return src && isNav(src)
@@ -127,10 +132,7 @@ const OraclePage = () => {
 	const key = asset === "tTBILL" ? "ttbill" : "usdc"
 
 	const pushes = useMemo(
-		() =>
-			pricePushesIn(events.data ?? []).filter(
-				(p: PricePush) => p.asset === key,
-			),
+		() => pricePushesIn(events.data ?? [], key),
 		[events.data, key],
 	)
 	const oracleEvents = useMemo(
@@ -145,16 +147,37 @@ const OraclePage = () => {
 		[events.data, asset],
 	)
 
+	const { sourcesById, pushSources, navSrc, minAge, maxAge } = useMemo(() => {
+		const byId = new Map<number, SourceCfg>()
+		const push: SourceCfg[] = []
+		let nav: SourceCfg | undefined
+		let min = Infinity
+		let max = -Infinity
+		for (const s of o?.cfg.sources ?? []) {
+			byId.set(s.id, s)
+			if (s.kind.tag === "Push") push.push(s)
+			if (!nav && isNav(s)) nav = s
+			const age = Number(s.max_age_secs)
+			if (age < min) min = age
+			if (age > max) max = age
+		}
+		return {
+			sourcesById: byId,
+			pushSources: push,
+			navSrc: nav,
+			minAge: min === Infinity ? 0 : min,
+			maxAge: max === -Infinity ? 0 : max,
+		}
+	}, [o?.cfg.sources])
+
 	const median = o ? usedMedian(o.detail.readings) : undefined
 	const dev = o ? maxDeviation(o) : undefined
 	const total = o?.cfg.sources.length ?? 0
-	const navSrc = o?.cfg.sources.find(isNav)
-	const navReading = o?.detail.readings.find((r) => r.id === navSrc?.id)
+	const navReading = navSrc
+		? o?.detail.readings.find((r) => r.id === navSrc.id)
+		: undefined
 	const hours = o && marketHoursText(o.cfg, o.detail.market_open)
 	const unit = asset === "tTBILL" ? "USDC" : "USD"
-	const ages = o?.cfg.sources.map((s) => Number(s.max_age_secs)) ?? []
-	const minAge = Math.min(...ages)
-	const maxAge = Math.max(...ages)
 
 	const stats = [
 		{
@@ -202,12 +225,16 @@ const OraclePage = () => {
 		},
 	]
 
-	const from =
-		range === "24h"
-			? now - 86_400
-			: range === "7d"
-				? now - 7 * 86_400
-				: Math.min(now - 3600, ...pushes.map((p) => p.timestamp))
+	let from = now - 3600
+	if (range === "24h") {
+		from = now - 86_400
+	} else if (range === "7d") {
+		from = now - 7 * 86_400
+	} else {
+		for (const p of pushes) {
+			if (p.timestamp < from) from = p.timestamp
+		}
+	}
 
 	return (
 		<>
@@ -299,23 +326,21 @@ const OraclePage = () => {
 							<div className={`inset ${styles.chart}`}>
 								<PriceHistory
 									pushes={pushes}
-									sources={o.cfg.sources.filter((s) => s.kind.tag === "Push")}
+									sources={pushSources}
 									from={from}
 									to={now}
 								/>
 							</div>
 							<div className={styles.legend}>
-								{o.cfg.sources
-									.filter((s) => s.kind.tag === "Push")
-									.map((s, i) => (
-										<span key={s.id} className={styles.legendItem}>
-											<span
-												className={styles.swatch}
-												style={{ background: SOURCE_COLORS[i] }}
-											/>
-											{sourceLabel(s).name}
-										</span>
-									))}
+								{pushSources.map((s, i) => (
+									<span key={s.id} className={styles.legendItem}>
+										<span
+											className={styles.swatch}
+											style={{ background: SOURCE_COLORS[i] }}
+										/>
+										{sourceLabel(s).name}
+									</span>
+								))}
 							</div>
 						</section>
 					)}
@@ -353,7 +378,7 @@ const OraclePage = () => {
 										</tr>
 									)}
 									{o?.detail.readings.map((r) => {
-										const src = o.cfg.sources.find((s) => s.id === r.id)
+										const src = sourcesById.get(r.id)
 										const label = src
 											? sourceLabel(src)
 											: { name: `#${r.id}`, kind: "" }
@@ -384,7 +409,9 @@ const OraclePage = () => {
 												<td>
 													<span className={`badge ${badge}`}>{status}</span>
 												</td>
-												<td className="small muted">{ruleFor(o, r, now)}</td>
+												<td className="small muted">
+													{ruleFor(o, r, src, now)}
+												</td>
 											</tr>
 										)
 									})}
@@ -460,7 +487,7 @@ const OraclePage = () => {
 								>
 									<span className={styles.eventDot} aria-hidden="true" />
 									<div>
-										<div className="small">{eventText(e, o)}</div>
+										<div className="small">{eventText(e, sourcesById)}</div>
 										<div className="mono small dim">
 											{new Date(e.at).toLocaleString([], {
 												month: "short",

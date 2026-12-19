@@ -7,6 +7,7 @@ import {
 } from "../../data/account"
 import {
 	approvedLiquidatorsIn,
+	type ClaimData,
 	useClaims,
 	useEvents,
 	useHolders,
@@ -24,6 +25,10 @@ export interface HolderRow {
 	/** 1e7 scale, undefined without a price */
 	healthFactor?: bigint
 }
+
+const EMPTY_CLAIMS: ClaimData[] = []
+
+const cmpBigDesc = (a: bigint, b: bigint) => (a > b ? -1 : a < b ? 1 : 0)
 
 /** Everything the Issuer workspace reads, combined. */
 export const useIssuerDesk = () => {
@@ -67,11 +72,12 @@ export const useIssuerDesk = () => {
 		}
 		return [...byAddress.values()].sort(
 			(a, b) =>
-				Number((b.position?.debt ?? 0n) - (a.position?.debt ?? 0n)) ||
-				Number(
-					(b.position?.collateral ?? 0n) - (a.position?.collateral ?? 0n),
+				cmpBigDesc(a.position?.debt ?? 0n, b.position?.debt ?? 0n) ||
+				cmpBigDesc(
+					a.position?.collateral ?? 0n,
+					b.position?.collateral ?? 0n,
 				) ||
-				Number((b.holder?.balance ?? 0n) - (a.holder?.balance ?? 0n)),
+				cmpBigDesc(a.holder?.balance ?? 0n, b.holder?.balance ?? 0n),
 		)
 	}, [holders.data, positions.data, info?.issuer, params, price])
 
@@ -116,7 +122,7 @@ export const useIssuerDesk = () => {
 		rows,
 		rowsLoading: holders.isPending || positions.isPending,
 		liquidators,
-		claims: claims.data ?? [],
+		claims: claims.data ?? EMPTY_CLAIMS,
 		bondDraws,
 		usdc: wallet.data?.trustlines[TUSDC.code],
 	}
