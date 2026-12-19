@@ -27,11 +27,8 @@ const REDSTONE_DECIMALS: u32 = 8;
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RedStonePriceData {
-    /// milliseconds
     pub package_timestamp: u64,
-    /// 8 decimals
     pub price: U256,
-    /// milliseconds
     pub write_timestamp: u64,
 }
 
@@ -61,7 +58,6 @@ pub fn read_redstone(e: &Env, src: &RedStoneSource) -> Raw {
 pub struct Round {
     pub answer: I256,
     pub round_id: u64,
-    /// seconds
     pub timestamp: u64,
 }
 

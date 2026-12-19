@@ -38,11 +38,8 @@ impl IssuerRegistry {
         storage::bump_instance(e);
     }
 
-    /// Which credit-market may draw this asset's bond.
-    ///
-    /// Refused with `QueuePending` while the current queue still has pending
-    /// claims for the asset: otherwise `force_settle` on the old market's
-    /// claims would fail `RecipientNotMarket`.
+    /// Sets the credit-market allowed to draw this asset's bond.
+    /// Refused with `QueuePending` while the wired queue has pending claims.
     #[only_owner]
     pub fn set_market(e: &Env, asset: Address, market: Address) {
         storage::bump_instance(e);
@@ -57,15 +54,8 @@ impl IssuerRegistry {
         MarketSet { asset, market }.publish(e);
     }
 
-    /// Which redemption queue serves this asset (and may draw its bond in
-    /// `force_settle`). Admin-only, like `set_market`: if the issuer could
-    /// pick the queue, it could name its own account and draw the bond to
-    /// itself. Works before and after `register_issuer`.
-    ///
-    /// Refused with `QueuePending` while the current queue still has pending
-    /// claims for the asset: the market keys its redemptions by claim id and
-    /// every queue numbers its claims from 1, so the new queue's claims would
-    /// collide with the old queue's open ones.
+    /// Sets the redemption queue for `asset` (also allowed to draw the bond in `force_settle`).
+    /// Refused with `QueuePending` while the current queue has pending claims.
     #[only_owner]
     pub fn set_redemption_queue(
         e: &Env,
@@ -99,8 +89,7 @@ impl IssuerRegistry {
         ActiveSet { asset, active }.publish(e);
     }
 
-    /// Admin override for risk params: may also raise LTV / threshold or
-    /// lower `min_bond` (still within the hard ranges).
+    /// Admin override for risk params (within hard ranges).
     #[only_owner]
     pub fn admin_set_risk_params(
         e: &Env,
@@ -108,19 +97,14 @@ impl IssuerRegistry {
         params: RiskParams,
     ) -> Result<(), RegistryError> {
         storage::bump_instance(e);
-        storage::issuer(e, &asset); // must be registered
+        storage::issuer(e, &asset);
         params::validate_ranges(&params)?;
         storage::set_params(e, &asset, &params);
         ParamsSet { asset, params }.publish(e);
         Ok(())
     }
 
-    /// Registers the issuer of `asset` and takes its first bond.
-    ///
-    /// `issuer` must be the SAC admin of `asset` (by default the classic
-    /// issuer account G...). `redemption_queue` must be the queue the Moku
-    /// admin wired with `set_redemption_queue`. `bond` tUSDC moves issuer ->
-    /// registry and must cover `params.min_bond`.
+    /// Registers the SAC admin of `asset` as issuer and locks the initial tUSDC bond.
     pub fn register_issuer(
         e: &Env,
         issuer: Address,
@@ -264,12 +248,7 @@ impl IssuerRegistry {
         .publish(e);
     }
 
-    /// Pays `min(amount, bond)` tUSDC to `to` and returns what was paid.
-    ///
-    /// Only the asset's credit-market (after a clawback or a redemption
-    /// shortfall) or its redemption queue (`force_settle`) may draw, both
-    /// wired by the Moku admin, and the caller contract must authorize the
-    /// call. The money always goes to the market, which repays the debt.
+    /// Pays `min(amount, bond)` tUSDC to the asset's market (authorized by market or queue).
     pub fn draw_bond(
         e: &Env,
         caller: Address,
@@ -279,7 +258,7 @@ impl IssuerRegistry {
     ) -> Result<i128, RegistryError> {
         caller.require_auth();
         storage::bump_instance(e);
-        storage::issuer(e, &asset); // must be registered
+        storage::issuer(e, &asset);
         let market = storage::market(e, &asset);
         if market.as_ref() != Some(&caller) && storage::queue(e, &asset).as_ref() != Some(&caller) {
             return Err(RegistryError::NotMarket);

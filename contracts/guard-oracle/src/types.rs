@@ -72,34 +72,28 @@ impl SourceCfg {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketHours {
-    /// Seconds after 00:00 UTC, e.g. 13:30 = 48_600.
+    /// Seconds after 00:00 UTC.
     pub open_secs_utc: u32,
-    /// e.g. 20:00 = 72_000.
     pub close_secs_utc: u32,
     /// bit0 = Monday ... bit6 = Sunday; 0b0001_1111 = Mon-Fri.
     pub weekdays_mask: u32,
-    /// Issuer switch for holidays or incidents.
     pub force_closed: bool,
 }
 
-/// An enum rather than `Option<MarketHours>`: soroban-sdk 28 can't convert
-/// `Option<custom type>` struct fields in tests.
+// Enum rather than `Option<MarketHours>`: soroban-sdk 28 testutils cannot
+// convert `Option<custom type>` struct fields.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Hours {
-    /// Always open (USDC).
     AlwaysOpen,
     Window(MarketHours),
 }
 
-/// What the price is expressed in.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Quote {
-    /// Plain USD, like every source.
     Usd,
-    /// Divide by this asset's USD price, e.g. tTBILL in USDC:
-    /// `price_usd * 1e14 / usdc_usd`.
+    /// Divide by this asset's USD price (`price_usd * 1e14 / quote_usd`).
     Asset(Asset),
 }
 
@@ -107,15 +101,10 @@ pub enum Quote {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssetCfg {
     pub sources: Vec<SourceCfg>,
-    /// Minimum number of fresh, non-deviant sources while the market is open.
     pub quorum: u32,
-    /// Readings further than this from the median are dropped, e.g. 200 = 2%.
     pub max_deviation_bps: u32,
-    /// Haircut on the NAV while the market is closed, e.g. 200 = 2%.
     pub closed_haircut_bps: u32,
     pub hours: Hours,
-    /// tTBILL uses `Quote::Asset(Other("USDC"))` so credit-market gets the
-    /// collateral price in its debt asset directly.
     pub quote: Quote,
 }
 
@@ -126,9 +115,7 @@ pub enum SourceStatus {
     Stale,
     Deviant,
     Missing,
-    /// The feed call failed or returned something unusable.
     Failed,
-    /// Fresh but not needed: market closed, only the NAV counts.
     Ignored,
 }
 
@@ -136,24 +123,19 @@ pub enum SourceStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceReading {
     pub id: u32,
-    /// Normalized to 14 decimals; `None` when the source had nothing.
     pub price: Option<i128>,
-    /// Seconds.
     pub timestamp: u64,
     pub status: SourceStatus,
 }
 
-/// Everything the Oracle monitor screen needs, in one read that never fails
-/// for a supported asset.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PriceDetail {
-    /// 0 when `safe_price` would fail; see `error`.
     pub price: i128,
     pub timestamp: u64,
     pub market_open: bool,
     pub used: u32,
     pub readings: Vec<SourceReading>,
-    /// `OracleError` code `safe_price` would return, 0 when it succeeds.
+    /// `OracleError` code when `safe_price` fails; 0 on success.
     pub error: u32,
 }

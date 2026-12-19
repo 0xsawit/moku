@@ -679,9 +679,6 @@ fn bid_checks_close_factor_and_sac_authorization() {
     assert_eq!(t.market.auction(&t.borrower), None);
 }
 
-/// Audit 2026-12-16 (A2): bids used to go through on a position that was
-/// healthy again, so a borrower who repaid during the auction still paid the
-/// liquidation bonus.
 #[test]
 fn bid_refuses_a_position_that_is_healthy_again() {
     let t = setup();
@@ -1328,13 +1325,9 @@ fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_close
     t.market.accrue();
     assert!(t.market.state().borrow_index > INDEX_SCALE);
 
-    //Issuer claws back all but 1 stroop of collateral, leaving 1 stroop against dust/remaining debt,
-    // or price drops and partial clawback leaves 1 stroop of collateral with >1 stroop debt:
     let mut p = params();
     p.close_factor_bps = 10_000;
     t.registry.admin_set_risk_params(&t.tbill.address, &p);
-    // Simulate a second borrower whose position has 2 stroops collateral, borrows 1 stroop,
-    // then accrues or has 1 stroop left after partial clawback:
     t.market.set_position_frozen(&t.borrower, &true);
     t.tbill.clawback(&t.market.address, &(1_000 * UNIT - 1));
     t.market.reconcile(&t.borrower);

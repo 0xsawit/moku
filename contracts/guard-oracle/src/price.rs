@@ -89,7 +89,6 @@ fn aggregate_open(
     cfg: &AssetCfg,
     readings: &mut Vec<SourceReading>,
 ) -> (Result<PriceData, OracleError>, u32) {
-    // first median over every fresh reading
     let mut buf = [0i128; MAX_SOURCES as usize];
     let mut n = 0;
     for r in readings.iter() {
@@ -103,7 +102,6 @@ fn aggregate_open(
     }
     let first = median(&mut buf[..n]);
 
-    // drop outliers, then median of what is left
     let mut kept = [0i128; MAX_SOURCES as usize];
     let mut k = 0;
     let mut oldest = u64::MAX;
@@ -230,12 +228,8 @@ fn validate_nav(
     })
 }
 
-/// A NAV that prices the asset alone (market closed, redemptions) must agree
-/// with at least half of the non-NAV peers whose latest reading is within
-/// `CLOSED_NAV_MAX_AGE_SECS` (96 h). Checking pairwise agreement rather than
-/// an unguarded 2-source average ensures a single absurd or long-dead peer
-/// cannot DoS closed-market pricing or redemptions, while a rogue NAV still
-/// fails against honest peers.
+/// NAV pricing alone (closed market, redemptions) must agree within
+/// `max_deviation_bps` with at least half of non-NAV peers reported within 96 h.
 fn nav_agrees_with_peers(
     nav: i128,
     cfg: &AssetCfg,

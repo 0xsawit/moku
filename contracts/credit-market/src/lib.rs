@@ -199,7 +199,6 @@ impl CreditMarket {
             return Err(MarketError::InsufficientLiquidity);
         }
 
-        // burn (low-level: `to` already authorized above)
         Base::update(e, Some(&to), None, shares);
         total_supply::decrease_total_supply(e, shares);
         emit_burn(e, &to, shares);
@@ -358,15 +357,7 @@ impl CreditMarket {
         Ok(())
     }
 
-    /// `from` pays up to `amount` tUSDC of `on_behalf`'s debt; returns what
-    /// was repaid (capped at the debt). Never blocked: not by pause, freeze
-    /// or a missing oracle price.
-    ///
-    /// To repay everything, pass a bit more than `debt_of`: the market takes
-    /// exactly `amount` and refunds what is left over. (The payer signs the
-    /// exact transfer amount when the tx is simulated, and interest keeps
-    /// accruing until it executes, so taking `min(amount, debt)` would make
-    /// the signature stale.)
+    /// Repays up to `amount` tUSDC of `on_behalf`'s debt (excess refunded); never blocked by pause or freeze.
     pub fn repay(
         e: &Env,
         from: Address,
@@ -414,19 +405,7 @@ impl CreditMarket {
         PositionFrozen { borrower, frozen }.publish(e);
     }
 
-    /// The issuer, after clawing back tTBILL from the market.
-    ///
-    /// Clawback from the market's single balance doesn't say whose collateral
-    /// was taken, so the issuer names the borrower, who must be **frozen**:
-    /// frozen in the market or deauthorized on the tTBILL SAC. Only the issuer
-    /// knows whose tTBILL it took; anyone else could pin the shortfall on the
-    /// wrong frozen borrower.
-    /// `taken = min(shortfall, collateral)`.
-    /// The issuer bond then repays the part of the debt that `taken` backed,
-    /// `debt * taken / collateral` (so the position keeps its LTV); what the
-    /// bond can't cover is bad debt. The rest of the debt and collateral stays
-    /// with the borrower and moves normally once unfrozen. Returns the tTBILL
-    /// taken.
+    /// Reconciles an issuer SAC clawback against a frozen `borrower` and covers proportional debt from the issuer bond.
     pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
@@ -500,10 +479,7 @@ impl CreditMarket {
         Ok(taken)
     }
 
-    /// Anyone (usually a keeper) starts the Dutch auction of a position whose
-    /// health factor is below 1. Up to `close_factor` of the debt can then be
-    /// repaid by approved liquidators at a bonus that grows from 0 to
-    /// `max_bonus_bps` over `auction_window_secs`.
+    /// Starts a Dutch auction for an unhealthy position (HF < 1).
     pub fn start_auction(
         e: &Env,
         keeper: Address,
@@ -560,16 +536,7 @@ impl CreditMarket {
         ))
     }
 
-    /// An issuer-approved liquidator repays `repay` tUSDC of the borrower's
-    /// debt and receives tTBILL worth `repay * (1 + bonus)`. Returns the
-    /// tTBILL sent. If the collateral can't cover that, the liquidator gets
-    /// all of it and pays proportionally less (the market takes `repay` and
-    /// refunds the difference, see `repay`). The auction closes once
-    /// `max_repay` is reached or the health factor is back to >= 1.
-    ///
-    /// Refused with `PositionHealthy` when the health factor is already >= 1
-    /// (the price recovered or the borrower repaid during the auction);
-    /// anyone can then close the auction with `expire_auction`.
+    /// Approved liquidator repays up to `repay` tUSDC for collateral + Dutch auction bonus.
     pub fn bid(
         e: &Env,
         liquidator: Address,
@@ -601,7 +568,6 @@ impl CreditMarket {
         let debt = health::debt(&pos, &s);
         let params = registry.risk_params(&cfg.collateral);
         let price = guards::price(e, &cfg)?;
-        // only unhealthy positions can be liquidated, at bid time too
         if health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt) {
             return Err(MarketError::PositionHealthy);
         }
@@ -674,15 +640,7 @@ impl CreditMarket {
         Ok(out)
     }
 
-    /// Anyone, after the auction window: if the position is still unhealthy,
-    /// all its collateral goes to the issuer's redemption queue and the debt
-    /// is frozen until the issuer pays (status `InRedemption`). Returns the
-    /// claim id. If the position recovered (price up, debt repaid), the
-    /// auction just closes and 0 is returned; that is allowed before the
-    /// window ends too, so a healthy borrower isn't stuck `InAuction`.
-    /// Likewise when the bids took all the collateral: debt left over can't
-    /// be repaid from anything any more, so it is written off as bad debt
-    /// (suppliers absorb it) instead of accruing interest forever.
+    /// Closes a recovered/emptied auction (returning 0), or after `end` sends remaining collateral to the redemption queue.
     pub fn expire_auction(e: &Env, borrower: Address) -> Result<u64, MarketError> {
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
@@ -742,11 +700,8 @@ impl CreditMarket {
         let market = e.current_contract_address();
         let queue = guards::issuer_info(e, &cfg).redemption_queue;
         Self::collateral_token(e, &cfg).transfer(&market, &queue, &collateral);
-        // the market is the calling contract, so its auth for enqueue is implicit
         let claim_id =
             QueueClient::new(e, &queue).enqueue(&market, &borrower, &cfg.collateral, &collateral);
-        // Never overwrite another claim's record: that claim could then never
-        // settle and its debt would stay in `in_redemption` for good.
         if storage::redemption(e, claim_id).is_some() {
             return Err(MarketError::ClaimIdTaken);
         }
@@ -948,6 +903,8 @@ impl CreditMarket {
         TokenClient::new(e, &cfg.collateral)
     }
 
+    // Transfers `signed` (exact simulated auth amount) and refunds `signed - repaid`
+    // so interest accrued between simulation and execution never invalidates auth.
     fn collect_repay(e: &Env, cfg: &Config, payer: &Address, signed: i128, repaid: i128) {
         let market = e.current_contract_address();
         let token = Self::debt_token(e, cfg);
@@ -992,9 +949,6 @@ impl CreditMarket {
         }
     }
 
-    /// Draws up to `amount` tUSDC from the issuer bond into the market and
-    /// returns what was paid; the rest is bad debt (reserves absorb first,
-    /// then suppliers).
     fn cover_from_bond(
         e: &Env,
         cfg: &Config,
@@ -1003,7 +957,6 @@ impl CreditMarket {
         s: &mut MarketState,
     ) -> i128 {
         let market = e.current_contract_address();
-        // the market is the calling contract, so its auth for draw_bond is implicit
         let paid = RegistryClient::new(e, &cfg.registry).draw_bond(
             &market,
             &cfg.collateral,
