@@ -29,7 +29,9 @@ export const AssetRow = ({
 	action?: ReactNode
 	highlight?: boolean
 }) => (
-	<div className={`inset ${highlight ? "inset-gold" : ""} ${styles.assetRow}`}>
+	<div
+		className={`${styles.assetRow} ${highlight ? styles.assetRowHighlight : ""}`}
+	>
 		<div className={styles.assetHead}>
 			<TokenIcon token={token} />
 			<div className={styles.assetText}>

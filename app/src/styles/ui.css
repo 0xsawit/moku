@@ -1,6 +1,6 @@
 /*
- * Shared building blocks of the glass design. Pages compose these; anything
- * used by one page only lives in that page's CSS module.
+ * Shared building blocks of the Moku frosted-silver glass design.
+ * Pages compose these primitives; page-specific layout lives in CSS modules.
  */
 
 /* ---------- surfaces ---------- */
@@ -8,39 +8,39 @@
 .glass {
 	background: var(--glass-bg);
 	border: 1px solid var(--glass-border);
-	border-radius: 18px;
-	backdrop-filter: blur(22px) saturate(130%);
-	-webkit-backdrop-filter: blur(22px) saturate(130%);
+	border-radius: 20px;
+	backdrop-filter: blur(20px);
+	-webkit-backdrop-filter: blur(20px);
 	box-shadow: var(--glass-shadow);
 }
 
 .inset {
 	background: var(--inset);
-	border: 1px solid rgba(var(--ov), 0.08);
+	border: 1px solid var(--line);
 	border-radius: 12px;
 }
 
 .inset-gold {
-	background: rgba(227, 169, 43, 0.06);
+	background: rgba(227, 169, 43, 0.05);
 	border-color: rgba(227, 169, 43, 0.22);
 }
 
 .panel {
-	padding: 20px;
+	padding: 22px;
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 16px;
 }
 
 .panel-table {
-	padding: 20px 0 8px;
+	padding: 20px 0 6px;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
 }
 
 .panel-table > .panel-head {
-	padding: 0 20px;
+	padding: 0 22px;
 }
 
 .panel-head {
@@ -52,9 +52,12 @@
 }
 
 .panel-title {
-	font-size: 16px;
+	font-family: var(--font-display);
+	font-size: 17px;
 	line-height: 24px;
 	font-weight: 500;
+	letter-spacing: -0.02em;
+	color: var(--tx);
 }
 
 /* ---------- text ---------- */
@@ -65,9 +68,10 @@
 }
 
 .num {
+	font-family: var(--font-display);
 	font-variant-numeric: tabular-nums;
-	font-weight: 400;
-	letter-spacing: -0.5px;
+	font-weight: 500;
+	letter-spacing: -0.025em;
 }
 
 .dim {
@@ -79,15 +83,15 @@
 }
 
 .cap {
-	font-size: 12px;
-	line-height: 16px;
+	font-size: 13px;
+	line-height: 18px;
 	font-weight: 400;
 	color: var(--tx3);
 }
 
 .small {
 	font-size: 13px;
-	line-height: 18px;
+	line-height: 19px;
 }
 
 .ok {
@@ -121,13 +125,14 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 2px 8px;
-	border-radius: 6px;
+	padding: 3px 9px;
+	border-radius: 999px;
 	font-size: 12px;
-	line-height: 18px;
+	line-height: 16px;
 	font-weight: 500;
 	white-space: nowrap;
 	background: rgba(var(--ov), 0.06);
+	border: 1px solid rgba(var(--ov), 0.07);
 }
 
 .badge.dot::before {
@@ -140,26 +145,31 @@
 
 .b-ok {
 	color: var(--ok);
-	background: rgba(76, 196, 150, 0.1);
+	background: rgba(76, 196, 150, 0.09);
+	border-color: rgba(76, 196, 150, 0.2);
 }
 .b-warn {
 	color: var(--warn);
-	background: rgba(232, 176, 79, 0.1);
+	background: rgba(232, 176, 79, 0.09);
+	border-color: rgba(232, 176, 79, 0.2);
 }
 .b-bad {
 	color: var(--bad);
-	background: rgba(240, 124, 114, 0.1);
+	background: rgba(240, 124, 114, 0.09);
+	border-color: rgba(240, 124, 114, 0.22);
 }
 .b-info {
 	color: var(--info);
-	background: rgba(143, 166, 232, 0.1);
+	background: rgba(143, 166, 232, 0.09);
+	border-color: rgba(143, 166, 232, 0.2);
 }
 .b-gold {
 	color: var(--goldt);
 	background: rgba(227, 169, 43, 0.1);
+	border-color: rgba(227, 169, 43, 0.22);
 }
 .b-dim {
-	color: var(--tx3);
+	color: var(--tx2);
 }
 
 /* ---------- buttons ---------- */
@@ -169,55 +179,76 @@
 	align-items: center;
 	justify-content: center;
 	gap: 8px;
-	min-height: 44px;
+	min-height: 40px;
 	padding: 0 16px;
 	border-radius: 10px;
 	font: 500 14px/20px var(--font);
-	border: 1px solid rgba(var(--ov), 0.08);
-	background: rgba(var(--ov), 0.05);
+	border: 1px solid var(--glass-border);
+	background: rgba(var(--ov), 0.04);
 	color: var(--tx);
 	cursor: pointer;
 	text-decoration: none;
 	white-space: nowrap;
+	transition:
+		background-color 160ms var(--ease),
+		border-color 160ms var(--ease),
+		color 160ms var(--ease),
+		transform 160ms var(--ease);
 }
 
 .btn:hover:not(:disabled) {
-	background: rgba(var(--ov), 0.09);
+	background: rgba(var(--ov), 0.085);
+	border-color: var(--glass-border-hover);
 	color: var(--tx);
 }
 
 .btn:disabled {
 	cursor: not-allowed;
-	opacity: 0.5;
+	opacity: 0.45;
 }
 
 .btn-gold {
-	background: linear-gradient(180deg, #edb540, #dda024);
-	border-color: rgba(255, 215, 130, 0.5);
-	color: #0b1b3a;
-	box-shadow: 0 6px 18px -8px rgba(227, 169, 43, 0.55);
+	background: var(--gold);
+	border-color: transparent;
+	color: var(--gold-ink);
+	font-weight: 600;
 }
 
 .btn-gold:hover:not(:disabled) {
-	background: #ebb847;
-	color: #0b1b3a;
+	background: var(--gold-hover);
+	border-color: transparent;
+	color: var(--gold-ink);
+	transform: translateY(-1px);
 }
 
 .btn-danger {
-	background: rgba(255, 122, 110, 0.16);
-	border-color: rgba(255, 122, 110, 0.5);
+	background: rgba(240, 124, 114, 0.14);
+	border-color: rgba(240, 124, 114, 0.42);
+	color: var(--bad);
+}
+
+.btn-danger:hover:not(:disabled) {
+	background: rgba(240, 124, 114, 0.22);
+	border-color: rgba(240, 124, 114, 0.6);
 	color: var(--bad);
 }
 
 .btn-danger-outline {
 	color: var(--bad);
-	border-color: rgba(255, 122, 110, 0.4);
+	border-color: rgba(240, 124, 114, 0.34);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+	background: rgba(240, 124, 114, 0.1);
+	border-color: rgba(240, 124, 114, 0.55);
+	color: var(--bad);
 }
 
 .btn-sm {
 	min-height: 32px;
-	padding: 0 10px;
+	padding: 0 11px;
 	font-size: 12px;
+	border-radius: 8px;
 }
 
 .btn-md {
@@ -227,46 +258,56 @@
 
 .btn-lg {
 	width: 100%;
-	min-height: 52px;
+	min-height: 48px;
+	border-radius: 12px;
 	font-weight: 600;
 }
 
 .btn-icon {
-	padding: 0 12px;
+	padding: 0 11px;
 }
 
 .btn-pill {
 	border-radius: 999px;
 }
 
-/* ---------- segmented control (tabs inside an inset) ---------- */
+/* ---------- segmented control ---------- */
 
 .segmented {
 	display: flex;
 	gap: 4px;
-	padding: 4px;
-	border-radius: 12px;
+	padding: 3px;
+	border-radius: 11px;
+	background: rgba(var(--ov), 0.032);
+	border: 1px solid var(--line);
 }
 
 .segmented button {
 	flex: 1;
-	min-height: 38px;
+	min-height: 34px;
 	border: 0;
-	border-radius: 9px;
+	border-radius: 8px;
 	cursor: pointer;
 	font: 500 13px/18px var(--font);
 	background: transparent;
 	color: var(--tx2);
+	transition:
+		background-color 160ms var(--ease),
+		color 160ms var(--ease);
+}
+
+.segmented button:hover {
+	color: var(--tx);
 }
 
 .segmented button[aria-selected="true"] {
-	background: rgba(var(--ov), 0.08);
+	background: rgba(var(--ov), 0.1);
 	color: var(--tx);
 }
 
 .segmented.compact button {
 	flex: none;
-	min-height: 32px;
+	min-height: 30px;
 	padding: 0 12px;
 	font: 500 12px/16px var(--font-mono);
 }
@@ -275,6 +316,8 @@
 
 .table-scroll {
 	overflow-x: auto;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(var(--ov), 0.16) transparent;
 }
 
 .tbl {
@@ -284,8 +327,8 @@
 
 .tbl th {
 	text-align: left;
-	padding: 10px 20px;
-	font-weight: 400;
+	padding: 10px 22px;
+	font-weight: 500;
 	font-size: 12px;
 	line-height: 16px;
 	color: var(--tx3);
@@ -294,10 +337,15 @@
 .tbl tbody tr {
 	content-visibility: auto;
 	contain-intrinsic-size: 0 56px;
+	transition: background-color 140ms var(--ease);
+}
+
+.tbl tbody tr:hover {
+	background: rgba(var(--ov), 0.022);
 }
 
 .tbl td {
-	padding: 14px 20px;
+	padding: 14px 22px;
 	border-top: 1px solid var(--line);
 }
 
@@ -309,15 +357,16 @@
 	text-align: center;
 	color: var(--tx3);
 	font-size: 13px;
+	padding: 28px 22px;
 }
 
 /* ---------- page layout ---------- */
 
 .page {
 	position: relative;
-	max-width: 1320px;
+	max-width: 1200px;
 	margin: 0 auto;
-	padding: 16px 32px 64px;
+	padding: 28px 28px 72px;
 	display: flex;
 	flex-direction: column;
 	gap: 24px;
@@ -326,7 +375,7 @@
 .columns {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 20px;
+	gap: 24px;
 	align-items: flex-start;
 }
 
@@ -340,14 +389,21 @@
 
 .col-side {
 	flex: 1 1 340px;
-	max-width: 420px;
+	max-width: 400px;
 	display: flex;
 	flex-direction: column;
-	gap: 20px;
+	gap: 18px;
+}
+
+@media (min-width: 960px) {
+	.col-side {
+		position: sticky;
+		top: 88px;
+	}
 }
 
 .action-card {
-	padding: 18px;
+	padding: 20px;
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
@@ -373,35 +429,24 @@
 
 .footnote {
 	font-size: 12px;
-	line-height: 16px;
+	line-height: 17px;
 	color: var(--tx3);
 	text-align: center;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
 	.page {
-		padding: 12px 16px 48px;
+		padding: 20px 18px 56px;
+		gap: 20px;
 	}
 	.col-side {
 		max-width: none;
 	}
-}
-
-/* Landing mosaic columns (keyframe names come from the Landing design) */
-@keyframes mk-up {
-	from {
-		transform: translateY(0);
+	.tbl th,
+	.tbl td {
+		padding: 12px 16px;
 	}
-	to {
-		transform: translateY(-50%);
-	}
-}
-
-@keyframes mk-down {
-	from {
-		transform: translateY(-50%);
-	}
-	to {
-		transform: translateY(0);
+	.panel-table > .panel-head {
+		padding: 0 16px;
 	}
 }
