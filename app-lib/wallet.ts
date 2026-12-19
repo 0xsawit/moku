@@ -11,27 +11,47 @@ import { allowHttp, networkPassphrase, rpcUrl, stellarNetwork } from "./env"
 // any networks beside Testnet and Mainnet. Filter below based on dApp config.
 const CUSTOM_NETWORK_WALLETS = new Set(["freighter", "xbull", "hana"])
 
-StellarWalletsKit.init({
-	network: networkPassphrase as Networks,
-	modules:
-		stellarNetwork === "LOCAL" || stellarNetwork === "FUTURENET"
-			? defaultModules({
-					filterBy: (m) => CUSTOM_NETWORK_WALLETS.has(m.productId),
-				})
-			: defaultModules(),
-})
+let initialized = false
+
+const ensureWalletKit = () => {
+	if (initialized) return
+	initialized = true
+	StellarWalletsKit.init({
+		network: networkPassphrase as Networks,
+		modules:
+			stellarNetwork === "LOCAL" || stellarNetwork === "FUTURENET"
+				? defaultModules({
+						filterBy: (m) => CUSTOM_NETWORK_WALLETS.has(m.productId),
+					})
+				: defaultModules(),
+	})
+}
 
 /** Open the built-in wallet-selection modal; resolves once a wallet is connected. */
-export const connectWallet = () => StellarWalletsKit.authModal()
+export const connectWallet = () => {
+	ensureWalletKit()
+	return StellarWalletsKit.authModal()
+}
 
 /** Open the built-in profile modal (shows the connected account + disconnect). */
-export const profileModal = () => StellarWalletsKit.profileModal()
+export const profileModal = () => {
+	ensureWalletKit()
+	return StellarWalletsKit.profileModal()
+}
 
 /** Disconnect the active wallet. The kit clears its own persisted state. */
-export const disconnectWallet = () => StellarWalletsKit.disconnect()
+export const disconnectWallet = () => {
+	ensureWalletKit()
+	return StellarWalletsKit.disconnect()
+}
 
 /** Sign a transaction with the active wallet. Passed to generated contract clients. */
-export const signTransaction = StellarWalletsKit.signTransaction
+export const signTransaction: typeof StellarWalletsKit.signTransaction = (
+	...args
+) => {
+	ensureWalletKit()
+	return StellarWalletsKit.signTransaction(...args)
+}
 
 /**
  * Use the wallet's reported network if it supports it, otherwise flag the
@@ -46,6 +66,7 @@ export const getWalletNetwork = async (): Promise<{
 	supported: boolean
 	networkPassphrase?: string
 }> => {
+	ensureWalletKit()
 	try {
 		const { networkPassphrase } = await StellarWalletsKit.getNetwork()
 		return { supported: true, networkPassphrase }
@@ -105,6 +126,7 @@ export interface WalletState {
 export const onWalletChange = (
 	cb: (state: WalletState) => void,
 ): (() => void) => {
+	ensureWalletKit()
 	let stopPoll: (() => void) | undefined
 
 	const stopState = StellarWalletsKit.on(

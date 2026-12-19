@@ -1,8 +1,5 @@
-import {
-	connectWallet,
-	networkStatus,
-	profileModal,
-} from "@stellar-scaffold/app-lib"
+import { networkStatus } from "@stellar-scaffold/app-lib/format"
+import { connectWallet, profileModal } from "@stellar-scaffold/app-lib/wallet"
 import { type ComponentType } from "react"
 import { Link, NavLink } from "react-router-dom"
 import { TTBILL } from "../../config/deployment"

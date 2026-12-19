@@ -1,4 +1,3 @@
-import { creditMarket } from "@stellar-scaffold/app-lib/clients"
 import { type Asset } from "guard-oracle"
 import testnet from "../../../deployments/testnet.json"
 
@@ -10,10 +9,14 @@ import testnet from "../../../deployments/testnet.json"
  */
 export const deployment = testnet
 
-if (creditMarket.options.contractId !== deployment.market) {
-	console.warn(
-		`scaffold.yml points the market client at ${creditMarket.options.contractId}, but deployments/testnet.json says ${deployment.market}. Update scaffold.yml after a redeploy.`,
-	)
+if (import.meta.env.DEV) {
+	void import("@stellar-scaffold/app-lib/clients").then(({ creditMarket }) => {
+		if (creditMarket.options.contractId !== deployment.market) {
+			console.warn(
+				`scaffold.yml points the market client at ${creditMarket.options.contractId}, but deployments/testnet.json says ${deployment.market}. Update scaffold.yml after a redeploy.`,
+			)
+		}
+	})
 }
 
 /** A classic Stellar asset and the SAC that wraps it. */

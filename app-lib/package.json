@@ -5,6 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
+    "./env": "./env.ts",
+    "./format": "./format.ts",
+    "./wallet": "./wallet.ts",
     "./styles.css": "./styles.css",
     "./clients": "./clients/index.ts"
   },

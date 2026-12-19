@@ -1,4 +1,4 @@
-import { connectWallet } from "@stellar-scaffold/app-lib"
+import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { GetStarted } from "../../components/onboarding/GetStarted"

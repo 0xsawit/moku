@@ -1,4 +1,4 @@
-import { connectWallet } from "@stellar-scaffold/app-lib"
+import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { AmountInput } from "../../components/ui/AmountInput"
 import { Segmented } from "../../components/ui/Segmented"

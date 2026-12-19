@@ -1,5 +1,4 @@
-import { Networks } from "@creit.tech/stellar-wallets-kit"
-import { networkPassphrase, stellarNetwork } from "./env"
+import { NETWORK_PASSPHRASES, networkPassphrase, stellarNetwork } from "./env"
 
 /** Shorten a Stellar address/contract id: first 4 + last 4, ellipsised. */
 export const shortAddress = (addr: string): string =>
@@ -11,9 +10,12 @@ export const formatNetworkName = (name: string): string =>
 		? "Local"
 		: name.charAt(0).toUpperCase() + name.slice(1).toLowerCase()
 
-/** Reverse lookup of a network passphrase to its `Networks` enum key. */
+/** Reverse lookup of a network passphrase to its network name. */
 const passphraseToName: Record<string, string> = Object.fromEntries(
-	Object.entries(Networks).map(([name, passphrase]) => [passphrase, name]),
+	Object.entries(NETWORK_PASSPHRASES).map(([name, passphrase]) => [
+		passphrase,
+		name,
+	]),
 )
 
 export type NetworkState = "disconnected" | "mismatch" | "ok" | "unverified"

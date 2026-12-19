@@ -1,5 +1,5 @@
 import { StrKey, scValToNative, type xdr } from "@stellar/stellar-sdk"
-import { errorMessage } from "@stellar-scaffold/app-lib"
+import { errorMessage } from "@stellar-scaffold/app-lib/format"
 import { CONTRACT_LABEL } from "./contracts"
 
 /**

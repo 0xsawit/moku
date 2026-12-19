@@ -1,5 +1,13 @@
-import { Networks } from "@creit.tech/stellar-wallets-kit"
 import { options } from "./clients"
+
+/** Standard Stellar network passphrases (avoids pulling stellar-wallets-kit into env/format). */
+export const NETWORK_PASSPHRASES = {
+	PUBLIC: "Public Global Stellar Network ; September 2015",
+	TESTNET: "Test SDF Network ; September 2015",
+	FUTURENET: "Test SDF Future Network ; October 2022",
+	SANDBOX: "Local Sandbox Stellar Network ; September 2022",
+	STANDALONE: "Standalone Network ; February 2017",
+} as const
 
 type NetworkType = "mainnet" | "testnet" | "futurenet" | "local"
 
@@ -16,10 +24,10 @@ interface Network {
  * passphrase, so they resolve to it too.
  */
 const KNOWN_NETWORKS = {
-	[Networks.PUBLIC]: "PUBLIC",
-	[Networks.TESTNET]: "TESTNET",
-	[Networks.FUTURENET]: "FUTURENET",
-	[Networks.STANDALONE]: "LOCAL",
+	[NETWORK_PASSPHRASES.PUBLIC]: "PUBLIC",
+	[NETWORK_PASSPHRASES.TESTNET]: "TESTNET",
+	[NETWORK_PASSPHRASES.FUTURENET]: "FUTURENET",
+	[NETWORK_PASSPHRASES.STANDALONE]: "LOCAL",
 } as const
 
 type StellarNetwork = (typeof KNOWN_NETWORKS)[keyof typeof KNOWN_NETWORKS]
