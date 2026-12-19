@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  STELLAR_CLI_VERSION: 30.0.1
+
+jobs:
+  contracts:
+    name: Contracts (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins the channel and the wasm32v1-none target
+      - run: rustup show active-toolchain && rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: cargo test
+        run: cargo test
+
+  app:
+    name: App (wasm, clients, lint, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Stellar CLI
+        run: |
+          curl -sSfL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C /usr/local/bin stellar
+          stellar --version
+      - name: Build contract wasm
+        run: stellar contract build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # The clients are gitignored and the lockfile expects them as workspaces,
+      # so generate them before `npm ci`. No network or keys needed.
+      - name: Generate contract clients
+        run: bash scripts/ci/gen-clients.sh
+      - run: npm ci
+      - name: Build contract clients
+        run: |
+          for c in guard-oracle issuer-registry credit-market redemption-queue; do
+            npm run build --workspace "$c"
+          done
+      - name: Lint
+        run: npm run lint --workspace app
+      - name: Build app
+        run: npm run build --workspace app
