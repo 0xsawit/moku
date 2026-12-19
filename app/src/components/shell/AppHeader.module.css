@@ -103,19 +103,25 @@
 		grid-column: 1 / -1;
 		order: 3;
 		justify-content: space-between;
-		gap: 8px;
+		gap: 6px;
 		padding-top: 8px;
 		border-top: 1px solid var(--line);
 		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
+	}
+
+	.nav::-webkit-scrollbar {
+		display: none;
 	}
 
 	.tab {
-		padding: 4px 2px 6px;
+		padding: 4px 2px 8px;
 		font-size: 13px;
 		white-space: nowrap;
 	}
 
 	.active::after {
-		bottom: -1px;
+		bottom: 0;
 	}
 }

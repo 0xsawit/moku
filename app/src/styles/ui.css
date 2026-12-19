@@ -389,6 +389,7 @@
 
 .col-side {
 	flex: 1 1 340px;
+	min-width: 0;
 	max-width: 400px;
 	display: flex;
 	flex-direction: column;
@@ -439,8 +440,11 @@
 		padding: 20px 18px 56px;
 		gap: 20px;
 	}
+	.col-main,
 	.col-side {
+		flex-basis: 100%;
 		max-width: none;
+		width: 100%;
 	}
 	.tbl th,
 	.tbl td {
