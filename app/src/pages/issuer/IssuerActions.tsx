@@ -115,6 +115,7 @@ const NavForm = ({ d }: { d: IssuerDesk }) => {
 				<span className="muted">USD</span>
 			</div>
 			<KeyValues
+				boxed={false}
 				rows={[
 					{
 						label: "Previous NAV",
@@ -210,6 +211,7 @@ const BondForm = ({ d }: { d: IssuerDesk }) => {
 		<>
 			<span className={styles.formTitle}>USDC bond</span>
 			<KeyValues
+				boxed={false}
 				rows={[
 					{ label: "Balance", value: `${formatToken(bond)} USDC` },
 					{

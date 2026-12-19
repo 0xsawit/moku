@@ -2,7 +2,7 @@
 	padding: 24px;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 28px;
+	gap: 24px 28px;
 	align-items: flex-end;
 }
 
@@ -10,15 +10,16 @@
 	flex: 1 1 100%;
 	display: flex;
 	gap: 10px;
-	align-items: flex-start;
-	padding: 12px 14px;
+	align-items: center;
+	padding-top: 16px;
+	border-top: 1px solid var(--line);
 	font-size: 13px;
 	color: var(--tx2);
 	line-height: 1.5;
 }
 
 .section {
-	padding: 20px;
+	padding: 22px 24px;
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
@@ -34,14 +35,14 @@
 .liquidators {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
 }
 
 .liquidator {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	padding: 10px 14px;
+	padding: 12px 0;
+	border-top: 1px solid var(--line);
 }
 
 .liquidator > :first-child {
@@ -53,10 +54,14 @@
 	justify-content: space-between;
 	align-items: center;
 	gap: 8px;
+	flex-wrap: wrap;
 }
 
 .formTitle {
+	font-family: var(--font-display);
+	font-size: 16px;
 	font-weight: 500;
+	letter-spacing: -0.015em;
 }
 
 .field {
@@ -64,6 +69,11 @@
 	align-items: center;
 	gap: 10px;
 	padding: 10px 14px;
+	transition: border-color 160ms var(--ease);
+}
+
+.field:focus-within {
+	border-color: var(--glass-border-hover);
 }
 
 .fieldInput {
