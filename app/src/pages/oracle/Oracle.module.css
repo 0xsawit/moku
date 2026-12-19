@@ -1,26 +1,23 @@
 .switch {
-	order: 1;
-	margin-left: auto;
-	align-self: center;
-	min-width: 180px;
+	min-width: 172px;
 }
 
 .hero {
-	padding: 22px 24px;
+	padding: 24px;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 40px;
+	gap: 24px 40px;
 	align-items: flex-end;
 }
 
 .heroNote {
-	order: 2;
 	flex: 1 1 100%;
-	margin-top: -18px;
+	padding-top: 14px;
+	border-top: 1px solid var(--line);
 }
 
 .section {
-	padding: 20px;
+	padding: 22px 24px;
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
@@ -35,7 +32,7 @@
 }
 
 .chartHead > :last-child {
-	min-width: 200px;
+	min-width: 196px;
 }
 
 .chartPrice {
@@ -44,7 +41,7 @@
 }
 
 .chart {
-	padding: 14px 14px 8px;
+	padding: 8px 0 0;
 }
 
 .chart :global(.empty-chart) {
@@ -62,6 +59,8 @@
 	flex-wrap: wrap;
 	font-size: 12px;
 	color: var(--tx2);
+	padding-top: 10px;
+	border-top: 1px solid var(--line);
 }
 
 .legendItem {
@@ -71,34 +70,40 @@
 }
 
 .swatch {
-	width: 14px;
-	height: 3px;
+	width: 12px;
+	height: 2.5px;
 	border-radius: 2px;
 }
 
 .events {
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
 }
 
 .event {
 	display: flex;
 	gap: 10px;
 	align-items: flex-start;
+	padding: 10px 0;
+	border-top: 1px solid var(--line);
 	color: inherit;
 	text-decoration: none;
 }
 
+.event:first-child {
+	border-top: none;
+	padding-top: 0;
+}
+
 .event:hover .small:first-child {
-	text-decoration: underline;
+	color: var(--goldt);
 }
 
 .eventDot {
-	width: 8px;
-	height: 8px;
+	width: 6px;
+	height: 6px;
 	border-radius: 50%;
 	background: var(--goldt);
-	margin-top: 5px;
+	margin-top: 6px;
 	flex: none;
 }
