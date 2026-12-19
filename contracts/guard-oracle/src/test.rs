@@ -472,6 +472,30 @@ fn nav_alone_must_stay_near_the_other_publishers() {
 }
 
 #[test]
+fn closed_nav_survives_one_absurd_or_ancient_peer() {
+    let t = setup();
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    // One non-NAV peer pushes an absurd price while the other agrees with NAV
+    publish_tbill(&t, ONE, i128::MAX / 2, ONE, MON_OPEN - HOUR);
+    t.oracle.set_force_closed(&t.tbill, &true);
+    assert_eq!(t.oracle.safe_price(&t.tbill).price, 98 * ONE / 100);
+    assert_eq!(t.oracle.nav(&t.tbill).price, ONE);
+
+    // Ancient (> 96h) stale peer readings must not poison NAV after yield accrual
+    t.env
+        .ledger()
+        .with_mut(|l| l.timestamp = MON_OPEN + 200 * HOUR);
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    let now = t.env.ledger().timestamp();
+    // Both old peers are now > 96h old; NAV accrued 5% to 1.05 alongside one live peer
+    let accrued = 105 * ONE / 100;
+    t.oracle.publish(&t.issuer, &t.tbill, &1, &accrued, &now);
+    t.oracle.publish(&t.pub_b, &t.tbill, &3, &accrued, &now);
+    assert_eq!(t.oracle.nav(&t.tbill).price, accrued);
+    assert_eq!(t.oracle.safe_price(&t.tbill).price, accrued * 98 / 100);
+}
+
+#[test]
 fn closed_market_nav_older_than_96h_is_refused() {
     let t = setup();
     t.env.ledger().with_mut(|l| l.timestamp = SAT - 97 * HOUR);
