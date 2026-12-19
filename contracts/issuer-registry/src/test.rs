@@ -211,7 +211,7 @@ fn issuer_can_only_make_params_safer() {
     let res = s.registry.try_set_risk_params(&s.tbill, &demo_params());
     assert_eq!(res, Err(Ok(RegistryError::ParamIncreaseNeedsAdmin)));
 
-    // lowering min_bond needs the admin (decided 2026-12-15)
+    // lowering min_bond needs the admin
     let mut lower_bond = safer.clone();
     lower_bond.min_bond = 0;
     let res = s.registry.try_set_risk_params(&s.tbill, &lower_bond);
@@ -222,8 +222,6 @@ fn issuer_can_only_make_params_safer() {
     assert_eq!(s.registry.risk_params(&s.tbill), demo_params());
 }
 
-/// Audit 2026-12-16 (A3): bonus, redemption fee and settle deadline are read
-/// live by running auctions and claims, so the issuer may only lower them.
 #[test]
 fn issuer_may_only_lower_bonus_fee_and_settle_deadline() {
     let s = setup();
@@ -252,9 +250,6 @@ fn issuer_may_only_lower_bonus_fee_and_settle_deadline() {
     assert_eq!(s.registry.risk_params(&s.tbill), lower);
 }
 
-/// Review 2026-12-19: a longer auction, a smaller close factor or a higher
-/// borrow cap makes the market riskier, so only the admin may move them
-/// that way; and no one may set a window long enough to never end.
 #[test]
 fn issuer_cannot_slow_liquidations_or_raise_the_cap() {
     let s = setup();
@@ -309,6 +304,32 @@ fn bond_top_up_and_withdraw_keeps_minimum() {
 }
 
 #[test]
+fn withdraw_bond_refuses_when_inactive_or_queue_has_pending_claims() {
+    let s = setup();
+    register(&s, 7_000 * UNIT);
+
+    s.registry.set_active(&s.tbill, &false);
+    assert_eq!(
+        s.registry.try_withdraw_bond(&s.tbill, &(1_000 * UNIT)),
+        Err(Ok(RegistryError::IssuerInactive))
+    );
+    s.registry.post_bond(&s.tbill, &(1_000 * UNIT));
+    s.registry.set_active(&s.tbill, &true);
+
+    let busy = MockQueueClient::new(&s.env, &s.env.register(MockQueue, ()));
+    s.registry.set_redemption_queue(&s.tbill, &busy.address);
+    busy.set_pending(&Vec::from_array(&s.env, [1u64]));
+    assert_eq!(
+        s.registry.try_withdraw_bond(&s.tbill, &(1_000 * UNIT)),
+        Err(Ok(RegistryError::QueuePending))
+    );
+
+    busy.set_pending(&Vec::new(&s.env));
+    s.registry.withdraw_bond(&s.tbill, &(3_000 * UNIT));
+    assert_eq!(s.registry.bond_balance(&s.tbill), 5_000 * UNIT);
+}
+
+#[test]
 fn only_market_or_queue_can_draw_bond_and_only_to_the_market() {
     let s = setup();
     register(&s, 5_000 * UNIT);
@@ -354,8 +375,6 @@ fn only_market_or_queue_can_draw_bond_and_only_to_the_market() {
     assert_eq!(res, Err(Ok(RegistryError::NotMarket)));
 }
 
-/// Audit 2026-12-16 (A1): the issuer used to be able to point the
-/// redemption queue at its own account and draw the whole bond to itself.
 #[test]
 fn issuer_cannot_redirect_the_queue_or_drain_the_bond() {
     let s = setup();
@@ -423,8 +442,6 @@ fn admin_can_move_the_queue_after_registration() {
     assert_eq!(s.registry.issuer_info(&s.tbill).redemption_queue, new_queue);
 }
 
-/// Review 2026-12-19: the market keys redemptions by claim id and a new
-/// queue counts from 1 again, so the queue may only move once it is idle.
 #[test]
 fn queue_cannot_move_while_it_has_pending_claims() {
     let s = setup();

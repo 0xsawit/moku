@@ -1,5 +1,5 @@
 pub use moku_types::storage::bump_instance;
-use moku_types::storage::{get_persistent, set_persistent};
+use moku_types::storage::{get_persistent, set_persistent, set_persistent_flag};
 use soroban_sdk::{Address, Env, Vec, contracttype};
 
 use crate::types::{Claim, QueueConfig};
@@ -45,12 +45,7 @@ pub fn is_allowed_market(e: &Env, market: &Address) -> bool {
 }
 
 pub fn set_allowed_market(e: &Env, market: &Address, allowed: bool) {
-    let key = DataKey::AllowedMarket(market.clone());
-    if allowed {
-        set_persistent(e, &key, &true);
-    } else {
-        e.storage().persistent().remove(&key);
-    }
+    set_persistent_flag(e, &DataKey::AllowedMarket(market.clone()), allowed);
 }
 
 pub fn pending(e: &Env, asset: &Address) -> Vec<u64> {
@@ -58,5 +53,10 @@ pub fn pending(e: &Env, asset: &Address) -> Vec<u64> {
 }
 
 pub fn set_pending(e: &Env, asset: &Address, ids: &Vec<u64>) {
-    set_persistent(e, &DataKey::Pending(asset.clone()), ids);
+    let key = DataKey::Pending(asset.clone());
+    if ids.is_empty() {
+        e.storage().persistent().remove(&key);
+    } else {
+        set_persistent(e, &key, ids);
+    }
 }

@@ -17,7 +17,6 @@ pub mod types;
 
 use moku_types::{
     Asset, BPS, MarketCallbackClient, OracleClient, PRICE_SCALE, QueueError, RegistryClient,
-    math::mul_div_floor,
 };
 use soroban_sdk::{Address, Env, Vec, contract, contractimpl, token::TokenClient};
 use stellar_access::ownable::{self as ownable, Ownable};
@@ -29,8 +28,13 @@ use crate::types::{Claim, ClaimStatus, QueueConfig};
 /// tUSDC paid for `amount` tTBILL at `nav` (USD, 14 dp) minus `fee_bps`,
 /// rounded down. tUSDC is treated as 1 USD here: redemption is at NAV.
 pub fn quote_at(amount: i128, nav: i128, fee_bps: u32) -> i128 {
-    let gross = mul_div_floor(amount, nav, PRICE_SCALE);
-    mul_div_floor(gross, BPS - fee_bps as i128, BPS)
+    try_quote_at(amount, nav, fee_bps).expect("quote overflow")
+}
+
+fn try_quote_at(amount: i128, nav: i128, fee_bps: u32) -> Option<i128> {
+    let gross = amount.checked_mul(nav)? / PRICE_SCALE;
+    let factor = BPS - fee_bps as i128;
+    Some((gross / BPS) * factor + (gross % BPS) * factor / BPS)
 }
 
 #[contract]
@@ -96,7 +100,9 @@ impl RedemptionQueue {
             status: ClaimStatus::Pending,
             paid: 0,
             forced: false,
-            enqueue_nav: Self::fresh_nav(e, &cfg, &asset).unwrap_or(0),
+            enqueue_nav: Self::fresh_nav(e, &cfg, &asset)
+                .filter(|&n| try_quote_at(amount, n, 0).is_some())
+                .unwrap_or(0),
         };
         storage::set_claim(e, &claim);
         let mut ids = storage::pending(e, &asset);
@@ -137,15 +143,13 @@ impl RedemptionQueue {
         if paid > 0 {
             TokenClient::new(e, &cfg.pay_token).transfer(&issuer, &c.market, &paid);
         }
-        Self::burn_collateral(e, &c);
+        TokenClient::new(e, &c.asset).burn(&e.current_contract_address(), &c.amount);
         Self::finish(e, &mut c, paid, nav, false);
         Ok(paid)
     }
 
-    /// After the settle deadline anyone can make the issuer bond pay the
-    /// quote instead, whatever the issuer did to the queue's tTBILL. If the NAV went stale meanwhile, the NAV from when the
-    /// claim was opened is used. The bond may pay less than the quote if it
-    /// is short; the market then books the rest as a shortfall.
+    /// After `settle_deadline_secs`, anyone can settle the claim from the issuer
+    /// bond (falling back to `enqueue_nav` if live NAV is unavailable).
     pub fn force_settle(e: &Env, claim_id: u64) -> Result<i128, QueueError> {
         storage::bump_instance(e);
         let mut c = Self::load_pending(e, claim_id)?;
@@ -156,20 +160,19 @@ impl RedemptionQueue {
             return Err(QueueError::DeadlineNotReached);
         }
 
-        let nav = match Self::fresh_nav(e, &cfg, &c.asset) {
-            Some(nav) => nav,
-            None if c.enqueue_nav > 0 => c.enqueue_nav,
-            None => return Err(QueueError::NavUnavailable),
-        };
-        let quote = quote_at(c.amount, nav, params.redemption_fee_bps);
+        let fee = params.redemption_fee_bps;
+        let (nav, quote) = Self::fresh_nav(e, &cfg, &c.asset)
+            .and_then(|n| Some((n, try_quote_at(c.amount, n, fee)?)))
+            .or_else(|| {
+                (c.enqueue_nav > 0)
+                    .then_some(c.enqueue_nav)
+                    .and_then(|n| Some((n, try_quote_at(c.amount, n, fee)?)))
+            })
+            .ok_or(QueueError::NavUnavailable)?;
         let queue = e.current_contract_address();
-        // the queue is the calling contract, so its auth for draw_bond is implicit
         let paid = registry.draw_bond(&queue, &c.asset, &quote, &c.market);
 
-        // The issuer paid through its bond, so the shares are redeemed too.
-        // If the SAC refuses the burn (the issuer froze the queue's tTBILL or
-        // clawed it back), the bond still pays: force_settle must not depend
-        // on the issuer.
+        // Best-effort burn: SAC freeze/clawback on the queue must not block bond payout.
         let _ = TokenClient::new(e, &c.asset).try_burn(&queue, &c.amount);
         Self::finish(e, &mut c, paid, nav, true);
         Ok(paid)
@@ -220,12 +223,8 @@ impl RedemptionQueue {
         let fee = RegistryClient::new(e, &cfg.registry)
             .risk_params(&c.asset)
             .redemption_fee_bps;
-        Ok((nav, quote_at(c.amount, nav, fee)))
-    }
-
-    /// Burns the claim's tTBILL held by the queue (= redeemed with the issuer).
-    fn burn_collateral(e: &Env, c: &Claim) {
-        TokenClient::new(e, &c.asset).burn(&e.current_contract_address(), &c.amount);
+        let quote = try_quote_at(c.amount, nav, fee).ok_or(QueueError::NavUnavailable)?;
+        Ok((nav, quote))
     }
 
     /// Marks the claim settled, drops it from the pending list and tells

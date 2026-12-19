@@ -33,14 +33,8 @@ pub fn not_frozen(e: &Env, cfg: &Config, who: &Address, p: &Position) -> Result<
     Ok(())
 }
 
-/// Liquidation circuit breaker: checks only the market's own SAC authorization
-/// and the issuer's explicit per-position freeze flag (`p.frozen`).
-///
-/// Liquidations transfer tTBILL `market -> liquidator/queue` and never touch
-/// the borrower's trustline. Checking `is_authorized(borrower)` here would let
-/// any borrower with a zero wallet balance delete their own trustline
-/// (`ChangeTrust` limit 0) to make `try_authorized` fail and block liquidations
-/// indefinitely.
+/// Checks only market SAC authorization and `p.frozen` (never borrower SAC auth,
+/// which a zero-balance borrower could revoke via `ChangeTrust` to block liquidations).
 pub fn not_frozen_for_liquidation(e: &Env, cfg: &Config, p: &Position) -> Result<(), MarketError> {
     if !is_authorized(e, &cfg.collateral, &e.current_contract_address()) {
         return Err(MarketError::MarketFrozen);
@@ -59,8 +53,7 @@ pub fn active(p: &Position) -> Result<(), MarketError> {
     }
 }
 
-/// Issuer registered, active and bonded (PRD: no new collateral or borrows
-/// until the issuer tops up its bond).
+/// Issuer registered, active, and bonded above `min_bond`.
 pub fn bond_ok(e: &Env, cfg: &Config) -> Result<(), MarketError> {
     if RegistryClient::new(e, &cfg.registry).bond_ok(&cfg.collateral) {
         Ok(())

@@ -33,7 +33,7 @@ pub fn total_debt(s: &MarketState) -> i128 {
 /// What suppliers own: cash + debt + debt waiting for the redemption
 /// queue - reserves.
 pub fn total_assets(s: &MarketState) -> i128 {
-    s.cash + total_debt(s) + s.in_redemption - s.reserves
+    (s.cash + total_debt(s) + s.in_redemption - s.reserves).max(0)
 }
 
 /// tUSDC that can leave the market (borrows, supplier withdrawals).

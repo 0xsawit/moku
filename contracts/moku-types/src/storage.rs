@@ -34,3 +34,15 @@ where
         .persistent()
         .extend_ttl(key, PERSISTENT_THRESHOLD, PERSISTENT_BUMP);
 }
+
+/// Stores `true` with extended TTL when enabled, or removes the key when disabled.
+pub fn set_persistent_flag<K>(e: &Env, key: &K, enabled: bool)
+where
+    K: IntoVal<Env, Val>,
+{
+    if enabled {
+        set_persistent(e, key, &true);
+    } else {
+        e.storage().persistent().remove(key);
+    }
+}

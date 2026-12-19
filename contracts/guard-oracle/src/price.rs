@@ -7,9 +7,7 @@
 //!    than `max_deviation_bps` from it, median again, require the quorum.
 //! 4. If the asset has a quote asset, divide by the quote's price.
 
-use moku_types::{
-    Asset, BPS, CLOSED_NAV_MAX_AGE_SECS, OracleError, PRICE_SCALE, PriceData, math::mul_div_floor,
-};
+use moku_types::{Asset, BPS, CLOSED_NAV_MAX_AGE_SECS, OracleError, PRICE_SCALE, PriceData};
 use soroban_sdk::{Env, Vec};
 
 use crate::config::MAX_SOURCES;
@@ -91,7 +89,6 @@ fn aggregate_open(
     cfg: &AssetCfg,
     readings: &mut Vec<SourceReading>,
 ) -> (Result<PriceData, OracleError>, u32) {
-    // first median over every fresh reading
     let mut buf = [0i128; MAX_SOURCES as usize];
     let mut n = 0;
     for r in readings.iter() {
@@ -105,7 +102,6 @@ fn aggregate_open(
     }
     let first = median(&mut buf[..n]);
 
-    // drop outliers, then median of what is left
     let mut kept = [0i128; MAX_SOURCES as usize];
     let mut k = 0;
     let mut oldest = u64::MAX;
@@ -165,7 +161,8 @@ fn closed_nav(
     let mut r = readings.get_unchecked(i);
     match validate_nav(cfg, readings, i, now) {
         Ok(nav) => {
-            let price = mul_div_floor(nav.price, BPS - cfg.closed_haircut_bps as i128, BPS);
+            let factor = BPS - cfg.closed_haircut_bps as i128;
+            let price = (nav.price / BPS) * factor + (nav.price % BPS) * factor / BPS;
             if price <= 0 {
                 r.status = SourceStatus::Failed;
                 readings.set(i, r);
@@ -231,12 +228,8 @@ fn validate_nav(
     })
 }
 
-/// A NAV that prices the asset alone (market closed, redemptions) must agree
-/// with at least half of the non-NAV peers whose latest reading is within
-/// `CLOSED_NAV_MAX_AGE_SECS` (96 h). Checking pairwise agreement rather than
-/// an unguarded 2-source average ensures a single absurd or long-dead peer
-/// cannot DoS closed-market pricing or redemptions, while a rogue NAV still
-/// fails against honest peers.
+/// NAV pricing alone (closed market, redemptions) must agree within
+/// `max_deviation_bps` with at least half of non-NAV peers reported within 96 h.
 fn nav_agrees_with_peers(
     nav: i128,
     cfg: &AssetCfg,

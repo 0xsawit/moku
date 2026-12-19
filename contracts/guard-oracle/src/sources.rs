@@ -26,10 +26,8 @@ pub const MAX_FUTURE_DRIFT_SECS: u64 = 300;
 
 pub fn read(e: &Env, asset: &Asset, src: &SourceCfg, now: u64) -> SourceReading {
     let raw = match &src.kind {
-        SourceKind::Push(_) => match storage::pushed(e, asset, src.id) {
-            Some(p) => Raw::Price(p.price, p.timestamp),
-            None => Raw::Missing,
-        },
+        SourceKind::Push(_) => storage::pushed(e, asset, src.id)
+            .map_or(Raw::Missing, |p| Raw::Price(p.price, p.timestamp)),
         SourceKind::Sep40(s) => feeds::read_sep40(e, s),
         SourceKind::RedStone(s) => feeds::read_redstone(e, s),
         SourceKind::Chainlink(s) => feeds::read_chainlink(e, s),
@@ -73,7 +71,7 @@ fn failed(id: u32, status: SourceStatus) -> SourceReading {
 /// Converts a fixed-point value with `from` decimals to 14 decimals.
 /// Rounds down when dropping digits; `None` on overflow.
 pub fn rescale(value: i128, from: u32) -> Option<i128> {
-    if from > 38 {
+    if value <= 0 || from > 38 {
         return None;
     }
     if from <= PRICE_DECIMALS {

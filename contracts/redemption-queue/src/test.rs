@@ -353,3 +353,25 @@ fn allowed_market_ttl_extends_on_reads_and_clears_on_disable() {
     });
     assert!(!exists);
 }
+
+#[test]
+fn force_settle_falls_back_to_enqueue_nav_on_overflow_and_clears_pending_key() {
+    let t = setup();
+    let id = enqueue(&t, 1_000 * UNIT);
+
+    // Rogue issuer pushes an absurd NAV that overflows amount * nav:
+    // quote/settle refuse cleanly, and force_settle falls back to enqueue_nav.
+    advance(&t, 300);
+    publish_nav(&t, i128::MAX);
+    assert_eq!(t.queue.try_quote(&id), err(QueueError::NavUnavailable));
+    assert_eq!(t.queue.try_settle(&id), err(QueueError::NavUnavailable));
+
+    assert_eq!(t.queue.force_settle(&id), 995 * UNIT);
+    let pending_exists = t.env.as_contract(&t.queue.address, || {
+        t.env
+            .storage()
+            .persistent()
+            .has(&storage::DataKey::Pending(t.tbill.address.clone()))
+    });
+    assert!(!pending_exists);
+}
