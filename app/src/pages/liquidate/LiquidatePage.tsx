@@ -53,18 +53,13 @@ const marketStats = (l: Liquidator) => {
 			value: p ? formatBps(p.liq_threshold_bps, 0) : dash,
 		},
 		{
-			label: "Close factor",
-			value: p ? formatBps(p.close_factor_bps, 0) : dash,
-		},
-		{
-			label: "Bonus",
+			label: "Bonus ramp",
 			value: p ? `0 – ${formatBps(p.max_bonus_bps, 0)}` : dash,
 		},
 		{
 			label: "Auction window",
 			value: p ? formatSpan(Number(p.auction_window_secs)) : dash,
 		},
-		{ label: "Fallback", value: "Redemption queue" },
 	]
 }
 
@@ -88,14 +83,9 @@ const LiveAuction = ({
 					<h2 className="panel-title">Live auction</h2>
 					<span className="badge b-dim">None running</span>
 				</div>
-				<p className="small muted" style={{ margin: 0 }}>
-					When a position's health drops below 1, anyone can start a Dutch
-					auction from the table below. The discount then grows from 0% to{" "}
-					{params ? formatBps(params.max_bonus_bps, 0) : "5%"} over{" "}
-					{params
-						? formatSpan(Number(params.auction_window_secs))
-						: "the window"}
-					, and only issuer-approved wallets can bid.
+				<p className="small muted">
+					Start a Dutch auction from the table below when health drops under
+					1.00. Only issuer-approved wallets can bid.
 				</p>
 			</section>
 		)
@@ -122,7 +112,7 @@ const LiveAuction = ({
 					{left > 0 ? `${formatDuration(left)} left` : "Window ended"}
 				</span>
 			</div>
-			<div className={`inset ${styles.auction}`}>
+			<div className={styles.auction}>
 				<AddressChip address={p.address} />
 				<div className={styles.auctionStats}>
 					<div>
@@ -154,7 +144,7 @@ const LiveAuction = ({
 				</div>
 			</div>
 			{l.priceOk && (
-				<div className={`inset ${styles.chart}`}>
+				<div className={styles.chart}>
 					<div className={styles.chartHead}>
 						<span className="small muted">
 							Price per tTBILL · Dutch auction
@@ -177,7 +167,7 @@ const LiveAuction = ({
 					<span className="small muted">
 						{recovered
 							? "The position is healthy again. Anyone can close the auction."
-							: "Nobody filled the auction. Anyone can send the collateral to the issuer's redemption queue."}
+							: "Nobody filled the auction. Anyone can route collateral to the issuer redemption queue."}
 					</span>
 					<button
 						type="button"
@@ -189,11 +179,10 @@ const LiveAuction = ({
 					</button>
 				</div>
 			)}
-			<p className="small muted" style={{ margin: 0 }}>
-				The discount grows from 0% to {formatBps(params.max_bonus_bps, 0)} over{" "}
-				{formatSpan(Number(params.auction_window_secs))}. Only issuer-approved
-				wallets can bid. If nobody bids, the collateral moves to the{" "}
-				<a href="#queue">redemption queue</a>.
+			<p className="small dim">
+				Bonus ramps to {formatBps(params.max_bonus_bps, 0)} over{" "}
+				{formatSpan(Number(params.auction_window_secs))}. Unfilled auctions move
+				to the <a href="#queue">redemption queue</a>.
 			</p>
 		</section>
 	)
@@ -305,20 +294,23 @@ const Queue = ({ l }: { l: Liquidator }) => {
 	const deadline = Number(l.params?.settle_deadline_secs ?? 0n)
 	return (
 		<section id="queue" className={`glass ${styles.section}`}>
-			<h2 className="panel-title">Redemption queue fallback</h2>
-			<p className="small muted" style={{ margin: 0 }}>
-				Unsold collateral is redeemed with the issuer at NAV minus a{" "}
-				{l.params ? formatBps(l.params.redemption_fee_bps, 1) : "0.5%"} fee.
-				Proceeds repay the debt. If the issuer misses the {formatSpan(deadline)}{" "}
-				deadline, anyone can make its bond pay.
-			</p>
+			<div className={styles.head}>
+				<h2 className="panel-title">Redemption queue</h2>
+				<span className="small dim">
+					NAV − {l.params ? formatBps(l.params.redemption_fee_bps, 1) : "0.5%"}{" "}
+					· {formatSpan(deadline)} settle deadline
+				</span>
+			</div>
 			{l.claims.length === 0 && (
-				<span className="small dim">No collateral waiting for redemption.</span>
+				<span className="small muted">
+					No collateral waiting for redemption. Overdue claims can be force
+					settled from the issuer bond.
+				</span>
 			)}
 			{l.claims.map(({ claim, quote }) => {
 				const left = Number(claim.created) + deadline - now
 				return (
-					<div key={String(claim.id)} className={`inset ${styles.claim}`}>
+					<div key={String(claim.id)} className={styles.claim}>
 						<AddressChip address={claim.borrower} />
 						<span className="mono">{formatToken(claim.amount)} tTBILL</span>
 						{quote !== undefined && (

@@ -3,24 +3,28 @@ import { Outlet } from "react-router-dom"
 import { AppHeader } from "./AppHeader"
 import styles from "./AppLayout.module.css"
 
-/** Header + workspace page, shared by every route except the landing page. */
+/** Full-width sticky header + workspace shell shared by all app routes. */
 export const AppLayout = () => (
-	<div className="page">
+	<div className={styles.shell}>
 		<AppHeader />
-		<main className={styles.main}>
-			<Suspense fallback={null}>
-				<Outlet />
-			</Suspense>
-		</main>
+		<div className="page">
+			<main className={styles.main}>
+				<Suspense fallback={null}>
+					<Outlet />
+				</Suspense>
+			</main>
+		</div>
 		<footer className={styles.footer}>
-			<span>Moku · Stellar Testnet · test assets only</span>
-			<a
-				href="https://github.com/0xsawit/moku"
-				target="_blank"
-				rel="noreferrer"
-			>
-				Source
-			</a>
+			<div className={styles.footerInner}>
+				<span>Moku · Stellar Testnet · Mock tTBILL and tUSDC</span>
+				<a
+					href="https://github.com/0xsawit/moku"
+					target="_blank"
+					rel="noreferrer"
+				>
+					GitHub
+				</a>
+			</div>
 		</footer>
 	</div>
 )

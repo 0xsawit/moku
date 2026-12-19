@@ -181,34 +181,16 @@ const OraclePage = () => {
 
 	const stats = [
 		{
-			label: "Guarded price",
-			value: o?.ok
-				? `${formatPrice(o.detail.price)} ${unit}`
-				: o
-					? "Refused"
-					: dash,
-			tone: o && !o.ok ? ("bad" as const) : undefined,
-		},
-		{
-			label: "Quorum",
-			value: o ? `${o.detail.used} / ${total} used` : dash,
-			tone:
-				o && o.detail.market_open && o.detail.used < o.cfg.quorum
-					? ("bad" as const)
-					: undefined,
-		},
-		{
 			label: "Oldest input",
 			value:
 				o && o.detail.timestamp > 0n
 					? timeAgo(Number(o.detail.timestamp), now)
 					: dash,
 		},
-		{ label: "Max deviation", value: dev !== undefined ? `${dev} bps` : dash },
 		navSrc && navReading
 			? {
 					label: "NAV age",
-					value: `${formatAge(Number(navReading.timestamp), now)} of ${formatSpan(
+					value: `${formatAge(Number(navReading.timestamp), now)} / ${formatSpan(
 						o?.detail.market_open
 							? Number(navSrc.max_age_secs)
 							: CLOSED_NAV_MAX_AGE_SECS,
@@ -241,16 +223,18 @@ const OraclePage = () => {
 			<MarketBar
 				stats={stats}
 				subtitle={`Guard oracle · ${asset === "tTBILL" ? "tTBILL priced in USDC" : "USDC in USD, the quote for tTBILL"}`}
+				rightSlot={
+					<div className={styles.switch}>
+						<Segmented
+							label="Asset"
+							options={ASSETS}
+							value={asset}
+							onChange={setAsset}
+						/>
+					</div>
+				}
 			/>
 			<section className={`glass ${styles.hero}`}>
-				<div className={styles.switch}>
-					<Segmented
-						label="Asset"
-						options={ASSETS}
-						value={asset}
-						onChange={setAsset}
-					/>
-				</div>
 				<HeroStat
 					label={`Guarded price (${unit})`}
 					tone={o && !o.ok ? "bad" : undefined}
@@ -323,7 +307,7 @@ const OraclePage = () => {
 									onChange={setRange}
 								/>
 							</div>
-							<div className={`inset ${styles.chart}`}>
+							<div className={styles.chart}>
 								<PriceHistory
 									pushes={pushes}
 									sources={pushSources}
@@ -424,6 +408,7 @@ const OraclePage = () => {
 					<section className={`glass ${styles.section}`}>
 						<h2 className="panel-title">Guard rules</h2>
 						<KeyValues
+							boxed={false}
 							rows={
 								o
 									? [

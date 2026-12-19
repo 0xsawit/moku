@@ -2,11 +2,11 @@
 	padding: 22px 24px;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 40px;
+	gap: 24px 40px;
 }
 
 .section {
-	padding: 20px;
+	padding: 22px 24px;
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
@@ -17,10 +17,12 @@
 	justify-content: space-between;
 	align-items: center;
 	gap: 12px;
+	flex-wrap: wrap;
 }
 
 .auction {
-	padding: 14px 16px;
+	padding-top: 14px;
+	border-top: 1px solid var(--line);
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
@@ -33,7 +35,8 @@
 }
 
 .chart {
-	padding: 14px 14px 8px;
+	padding-top: 14px;
+	border-top: 1px solid var(--line);
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
@@ -52,17 +55,20 @@
 	justify-content: space-between;
 	gap: 12px;
 	flex-wrap: wrap;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
 }
 
 .selected td {
-	background: rgba(var(--ov), 0.04);
+	background: rgba(var(--ov), 0.045);
 }
 
 .claim {
 	display: flex;
 	align-items: center;
 	gap: 14px;
-	padding: 10px 14px;
+	padding: 12px 0;
+	border-top: 1px solid var(--line);
 	flex-wrap: wrap;
 }
 

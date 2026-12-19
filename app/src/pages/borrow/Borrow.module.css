@@ -2,45 +2,69 @@
 	padding: 24px;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 28px;
-	align-items: flex-end;
+	gap: 24px 28px;
+	align-items: flex-start;
 }
 
 .netRate {
-	flex: 1 1 200px;
+	flex: 1 1 190px;
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
 }
 
-.netPill {
-	padding: 7px 14px;
-	border-radius: 999px;
+.netValueRow {
 	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	gap: 8px;
-	white-space: nowrap;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.netAmount {
+	font-size: 18px;
+	line-height: 24px;
 }
 
 .positions {
-	padding: 20px;
+	padding: 22px 24px 8px;
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	gap: 14px;
 }
 
 .guards {
-	padding: 14px 20px;
+	padding: 14px 4px 0;
+	border-top: 1px solid var(--line);
 	display: flex;
 	flex-wrap: wrap;
 	gap: 10px 20px;
 	align-items: center;
+	font-size: 13px;
+	color: var(--tx2);
+}
+
+.guardItem {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+}
+
+.guardDot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	flex-shrink: 0;
 }
 
 .guardsLink {
 	margin-left: auto;
 	font-size: 13px;
+	color: var(--tx);
+	transition: color 160ms var(--ease);
+}
+
+.guardsLink:hover {
+	color: var(--goldt);
 }
 
 .healthPreview {
@@ -57,26 +81,20 @@
 
 .healthTrack {
 	position: relative;
-	height: 6px;
-	border-radius: 3px;
-	background: linear-gradient(
-		90deg,
-		var(--bad) 0%,
-		var(--warn) 22%,
-		var(--ok) 45%,
-		var(--ok) 100%
-	);
-	opacity: 0.85;
+	width: 100%;
+	height: 4px;
+	border-radius: 999px;
+	background: rgba(var(--ov), 0.08);
+	overflow: hidden;
 }
 
-.healthKnob {
+.healthFill {
 	position: absolute;
-	top: -4px;
-	width: 14px;
-	height: 14px;
-	margin-left: -7px;
-	border-radius: 50%;
-	background: #fff;
-	box-shadow: 0 0 0 3px var(--bg);
-	transition: left 0.3s ease;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	border-radius: 999px;
+	transition:
+		width 240ms var(--ease),
+		background-color 200ms var(--ease);
 }

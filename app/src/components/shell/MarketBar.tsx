@@ -10,33 +10,41 @@ export interface MarketStat {
 }
 
 /**
- * The "tTBILL / USDC" strip under the header. Every workspace shows the same
- * market with its own six figures.
+ * Clean architectural market header strip (borderless with 1px bottom hairline).
+ * Displays the market pair and 3-4 non-duplicated key figures.
  */
 export const MarketBar = memo(
 	({
 		stats,
 		subtitle = "Isolated market · Issuer verified · Stellar Testnet",
+		rightSlot,
 	}: {
 		stats: MarketStat[]
 		subtitle?: ReactNode
+		rightSlot?: ReactNode
 	}) => (
-		<section className={`glass ${styles.bar}`} aria-label="Market">
+		<section className={styles.bar} aria-label="Market">
 			<div className={styles.pair}>
 				<span className={styles.pairIcon}>
-					<TokenIcon token="tTBILL" size={48} />
+					<TokenIcon token="tTBILL" size={40} />
 				</span>
 				<div>
-					<div className={styles.pairName}>
+					<h1 className={styles.pairName}>
 						tTBILL <span className="dim">/ USDC</span>
-					</div>
+					</h1>
 					<div className={styles.subtitle}>{subtitle}</div>
 				</div>
 			</div>
-			<div className={styles.stats}>
-				{stats.map((s) => (
-					<Stat key={s.label} label={s.label} value={s.value} tone={s.tone} />
-				))}
+
+			<div className={styles.right}>
+				<div className={styles.stats}>
+					{stats.map((s) => (
+						<div key={s.label} className={styles.statCell}>
+							<Stat label={s.label} value={s.value} tone={s.tone} />
+						</div>
+					))}
+				</div>
+				{rightSlot}
 			</div>
 		</section>
 	),

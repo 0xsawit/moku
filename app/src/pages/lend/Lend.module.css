@@ -2,20 +2,21 @@
 	padding: 24px;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 28px;
+	gap: 24px 28px;
 	align-items: flex-end;
 }
 
 .shares {
 	flex: 1 1 100%;
-	margin-top: -12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
 }
 
 .section {
-	padding: 20px;
+	padding: 22px 24px;
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 16px;
 }
 
 .chartHead {
@@ -40,13 +41,13 @@
 }
 
 .swatch {
-	width: 14px;
-	height: 3px;
+	width: 12px;
+	height: 2.5px;
 	border-radius: 2px;
 }
 
 .chart {
-	padding: 14px 14px 8px;
+	padding: 4px 0 0;
 }
 
 .chartEmpty {
@@ -58,24 +59,37 @@
 	font-size: 13px;
 }
 
-.total {
-	flex: 1 1 140px;
-	padding: 12px 14px;
+.totalsBar {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 16px;
+	padding-top: 16px;
+	border-top: 1px solid var(--line);
+}
+
+.totalItem {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 }
 
 .totalValue {
 	font-size: 18px;
-	margin-top: 4px;
+	line-height: 24px;
 }
 
-.card {
-	flex: 1 1 200px;
-	padding: 16px;
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
+.protectionLine {
+	margin: 0;
+	padding: 14px 4px 0;
+	border-top: 1px solid var(--line);
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--tx3);
 }
 
-.cardTitle {
-	font-weight: 500;
+@media (max-width: 640px) {
+	.totalsBar {
+		grid-template-columns: 1fr;
+		gap: 12px;
+	}
 }

@@ -7,7 +7,7 @@ import {
 } from "../../lib/risk"
 import styles from "./Borrow.module.css"
 
-/** "Health factor 1.34 → 1.24 Safe" with a knob on a red-to-green track. */
+/** "Health factor 1.34 → 1.24 Safe" with a flat read-only progress bar. */
 export const HealthPreview = ({
 	current,
 	next,
@@ -17,6 +17,7 @@ export const HealthPreview = ({
 }) => {
 	const tone = healthTone(next)
 	const changed = current !== next
+	const pct = Math.max(0, Math.min(1, healthMeter(next))) * 100
 	return (
 		<div className={styles.healthPreview}>
 			<div className={styles.healthHead}>
@@ -29,13 +30,17 @@ export const HealthPreview = ({
 				</span>
 			</div>
 			<div
-				role="img"
-				aria-label={`Health factor after this action ${formatHealth(next)}`}
+				role="progressbar"
+				aria-label="Health factor after this action"
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-valuenow={Math.round(pct)}
+				aria-valuetext={`${formatHealth(next)} ${HEALTH_LABEL[tone]}`}
 				className={styles.healthTrack}
 			>
 				<span
-					className={styles.healthKnob}
-					style={{ left: `${healthMeter(next) * 100}%` }}
+					className={styles.healthFill}
+					style={{ width: `${pct.toFixed(1)}%`, background: HEALTH_COLOR[tone] }}
 				/>
 			</div>
 		</div>

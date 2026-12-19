@@ -16,7 +16,6 @@ import { useTx } from "../../data/useTx"
 import { useNotification } from "../../hooks/useNotification"
 import { useNow } from "../../hooks/useNow"
 import {
-	formatBps,
 	formatDuration,
 	formatHealth,
 	formatPrice,
@@ -61,14 +60,6 @@ const marketStats = (d: IssuerDesk) => {
 				: dash,
 		},
 		{
-			label: "Borrowed against it",
-			value: d.market ? `${formatTokenWhole(d.market.totalDebt)} USDC` : dash,
-		},
-		{
-			label: "Supply APR",
-			value: d.market ? formatBps(d.market.supplyAprBps) : dash,
-		},
-		{
 			label: "Allowlisted",
 			value: `${allowlisted} wallet${allowlisted === 1 ? "" : "s"}`,
 		},
@@ -105,15 +96,15 @@ const BondHero = ({ d }: { d: IssuerDesk }) => {
 							: formatRatio(Math.min(1, Number(bond) / Number(debt)))
 				}
 			/>
-			<div className={`inset ${styles.heroNote}`}>
+			<div className={styles.heroNote}>
 				<span className="gold">
-					<ShieldIcon />
+					<ShieldIcon size={15} />
 				</span>
 				<span>
-					After a clawback, the bond repays the borrower's debt so USDC
-					suppliers lose nothing. Minimum bond:{" "}
-					{d.issuer ? formatTokenWhole(d.issuer.params.min_bond) : dash} USDC.
-					tTBILL flags: AUTH_REQUIRED · AUTH_REVOCABLE · CLAWBACK_ENABLED.
+					Minimum bond:{" "}
+					{d.issuer ? formatTokenWhole(d.issuer.params.min_bond) : dash} USDC ·
+					Clawback shortfall repaid first · Flags: AUTH_REQUIRED ·
+					AUTH_REVOCABLE · CLAWBACK_ENABLED
 				</span>
 			</div>
 		</section>
@@ -345,7 +336,7 @@ const Liquidators = ({ d }: { d: IssuerDesk }) => {
 					<span className="small dim">No approved liquidators found.</span>
 				)}
 				{d.liquidators.map((l) => (
-					<div key={l.address} className={`inset ${styles.liquidator}`}>
+					<div key={l.address} className={styles.liquidator}>
 						<AddressChip address={l.address} />
 						<span className="mono small dim">
 							{l.fills} fill{l.fills === 1 ? "" : "s"}

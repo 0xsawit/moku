@@ -1,85 +1,61 @@
 /*
- * Moku glass theme: design tokens and page base.
- * The theme is picked with <html data-theme="dark|light">.
- * `--ov` is the RGB of the overlay tint used for glass, borders and tracks.
+ * Moku Monochrome Frosted Silver + Minimal Gold theme (dark-only).
+ * Shared across the entire application so landing and workspaces feel seamless.
  */
 
-:root,
-:root[data-theme="dark"] {
+:root {
 	color-scheme: dark;
 	--ov: 255, 255, 255;
-	--bg: #090d17;
-	--panel: #121722;
-	--inset: rgba(6, 10, 20, 0.35);
-	--scrim: rgba(5, 7, 12, 0.7);
-	--tx: #edeff3;
-	--tx2: #a3acbd;
-	--tx3: #8a93a6;
-	--logo: #ffffff;
+	--bg: #07090d;
+	--bg-elevated: #0b0e14;
+	--panel: #0d1118;
+	--inset: rgba(255, 255, 255, 0.028);
+	--scrim: rgba(4, 6, 10, 0.78);
+
+	--tx: #f2f5fa;
+	--tx2: #9aa4b4;
+	--tx3: #7e889a;
+	--logo: #f4f6fa;
+
 	--gold: #e3a92b;
-	--goldt: #e9bc5c;
+	--gold-hover: #ebb43d;
+	--goldt: #e3a92b;
+	--gold-ink: #07090d;
+
 	--ok: #4cc496;
 	--warn: #e8b04f;
 	--bad: #f07c72;
 	--info: #8fa6e8;
 	--usdc: #2775ca;
-	--line: rgba(var(--ov), 0.07);
+
+	--line: rgba(var(--ov), 0.08);
 	--page-bg:
 		radial-gradient(
-			900px 520px at 4% -8%,
-			rgba(227, 169, 43, 0.09),
-			transparent 60%
+			ellipse 70% 42% at 50% -6%,
+			rgba(205, 218, 238, 0.065) 0%,
+			rgba(7, 9, 13, 0) 70%
 		),
-		radial-gradient(
-			900px 680px at 100% 8%,
-			rgba(36, 72, 160, 0.2),
-			transparent 62%
-		),
-		#090d17;
+		#07090d;
 	--glass-bg: linear-gradient(
-		180deg,
-		rgba(var(--ov), 0.06),
-		rgba(var(--ov), 0.025)
+		155deg,
+		rgba(var(--ov), 0.058) 0%,
+		rgba(var(--ov), 0.016) 100%
+	);
+	--glass-bg-hover: linear-gradient(
+		155deg,
+		rgba(var(--ov), 0.085) 0%,
+		rgba(var(--ov), 0.025) 100%
 	);
 	--glass-border: rgba(var(--ov), 0.1);
+	--glass-border-hover: rgba(var(--ov), 0.19);
 	--glass-shadow:
-		inset 0 1px 0 rgba(var(--ov), 0.07), 0 16px 40px -24px rgba(0, 0, 0, 0.7);
-	--font: Geist, system-ui, sans-serif;
-	--font-mono: "Geist Mono", ui-monospace, monospace;
-}
+		inset 0 1px 0 rgba(var(--ov), 0.12),
+		0 22px 54px -30px rgba(0, 0, 0, 0.78);
 
-:root[data-theme="light"] {
-	color-scheme: light;
-	--ov: 11, 27, 58;
-	--bg: #eef1f6;
-	--panel: #ffffff;
-	--inset: #f5f7fbd9;
-	--scrim: rgba(20, 30, 50, 0.35);
-	--tx: #0b1b3a;
-	--tx2: #4a5672;
-	--tx3: #5f6a83;
-	--logo: #0b1b3a;
-	--goldt: #8a5d06;
-	--ok: #11734f;
-	--warn: #9a5800;
-	--bad: #b8322a;
-	--info: #2b57d0;
-	--line: rgba(11, 27, 58, 0.09);
-	--page-bg:
-		radial-gradient(
-			900px 520px at 4% -8%,
-			rgba(227, 169, 43, 0.16),
-			transparent 60%
-		),
-		radial-gradient(
-			900px 680px at 100% 8%,
-			rgba(43, 87, 208, 0.12),
-			transparent 62%
-		),
-		#eef1f6;
-	--glass-bg: linear-gradient(180deg, #ffffffc7, #ffffff80);
-	--glass-border: #fffffff2;
-	--glass-shadow: inset 0 1px 0 #fff, 0 12px 32px -18px rgba(11, 27, 58, 0.25);
+	--font-display: "Outfit", "Geist", system-ui, sans-serif;
+	--font: "Geist", system-ui, sans-serif;
+	--font-mono: "Geist Mono", ui-monospace, monospace;
+	--ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 *,
@@ -100,23 +76,29 @@ body {
 	line-height: 22px;
 	color: var(--tx);
 	background: var(--page-bg);
+	overflow-x: clip;
 	-webkit-font-smoothing: antialiased;
 }
 
-/* Faint grid that fades out from the top of the page. */
+/* Faint architectural grid fading down from the top edge */
 body::before {
 	content: "";
 	position: fixed;
 	inset: 0;
 	pointer-events: none;
 	background-image:
-		linear-gradient(rgba(var(--ov), 0.04) 1px, transparent 1px),
-		linear-gradient(90deg, rgba(var(--ov), 0.04) 1px, transparent 1px);
-	background-size: 56px 56px;
+		linear-gradient(rgba(var(--ov), 0.026) 1px, transparent 1px),
+		linear-gradient(90deg, rgba(var(--ov), 0.026) 1px, transparent 1px);
+	background-size: 48px 48px;
 	mask-image: radial-gradient(
-		1200px 700px at 50% 0%,
-		#000 30%,
-		transparent 80%
+		ellipse 85% 65% at 50% 0%,
+		#000 28%,
+		transparent 82%
+	);
+	-webkit-mask-image: radial-gradient(
+		ellipse 85% 65% at 50% 0%,
+		#000 28%,
+		transparent 82%
 	);
 }
 
@@ -124,12 +106,14 @@ body::before {
 	position: relative;
 }
 
-a {
-	color: var(--goldt);
+:where(a) {
+	color: var(--tx);
+	text-decoration: none;
+	transition: color 160ms var(--ease);
 }
 
-a:hover {
-	color: var(--tx);
+:where(a):hover {
+	color: var(--goldt);
 }
 
 h1,
@@ -146,7 +130,7 @@ input {
 }
 
 :focus-visible {
-	outline: 2px solid var(--goldt);
+	outline: 2px solid var(--gold);
 	outline-offset: 2px;
 }
 

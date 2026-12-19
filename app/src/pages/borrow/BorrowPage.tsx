@@ -36,17 +36,8 @@ const marketStats = (b: Borrower) => [
 		tone: b.oracle && !b.priceOk ? ("bad" as const) : undefined,
 	},
 	{
-		label: "tTBILL yield",
-		value: `${formatBps(MOCK_FUND_YIELD_BPS)} mock`,
-		tone: "ok" as const,
-	},
-	{
 		label: "Borrow APR",
 		value: b.market ? formatBps(b.market.borrowAprBps) : dash,
-	},
-	{
-		label: "Utilization",
-		value: b.market ? formatBps(b.market.utilizationBps, 1) : dash,
 	},
 	{
 		label: "Available",
@@ -113,17 +104,17 @@ const Hero = ({ b }: { b: Borrower }) => {
 			/>
 			<Meter
 				label="Health factor"
-				note={tone === "bad" ? "Below 1.00: liquidatable" : "Safe above 1.00"}
-				noteTone={tone === "bad" ? "bad" : tone === "warn" ? "warn" : "ok"}
+				note={tone === "bad" ? "Below 1.00: liquidatable" : undefined}
+				noteTone={tone === "bad" ? "bad" : undefined}
 				value={v && connected ? formatHealth(v.healthFactor) : dash}
 				fill={v && connected ? healthMeter(v.healthFactor) : 0}
 				color={HEALTH_COLOR[tone]}
 			/>
 			<div className={styles.netRate}>
-				<span className="cap">Net rate on your position</span>
-				<div className={`inset ${styles.netPill}`}>
+				<span className="cap">Net rate on position</span>
+				<div className={styles.netValueRow}>
 					<span
-						className={`mono ${net !== undefined && net < 0n ? "bad" : "ok"}`}
+						className={`num ${styles.netAmount} ${net !== undefined && net < 0n ? "bad" : "ok"}`}
 					>
 						{net === undefined || !connected
 							? dash
@@ -256,13 +247,8 @@ const Positions = ({
 								tone: "ok",
 							},
 							{
-								label: "Oracle price",
-								value: b.priceOk ? formatPrice(b.price) : "Unavailable",
-								tone: b.priceOk ? undefined : "bad",
-							},
-							{
-								label: "Max LTV",
-								value: b.params ? formatBps(b.params.max_ltv_bps, 0) : dash,
+								label: "Liquidation threshold",
+								value: b.params ? formatBps(b.params.liq_threshold_bps, 0) : dash,
 							},
 						]}
 						action={
@@ -283,10 +269,6 @@ const Positions = ({
 						amount={`${formatToken(debt)} USDC`}
 						usd={formatUsd(debt)}
 						metrics={[
-							{
-								label: "Borrow APR",
-								value: b.market ? formatBps(b.market.borrowAprBps) : dash,
-							},
 							{
 								label: "Current LTV",
 								value: b.view && debt > 0n ? formatRatio(b.view.ltv) : dash,
@@ -318,38 +300,38 @@ const Positions = ({
 
 const Guards = ({ b }: { b: Borrower }) => {
 	const oracle = describeOracle(b.oracle)
-	const badge = (ok: boolean | undefined) =>
-		ok === undefined ? "b-dim" : ok ? "b-ok" : "b-bad"
+	const dotTone = (ok: boolean | undefined) =>
+		ok === undefined ? "dim" : ok ? "ok" : "bad"
+	const oracleTone =
+		oracle.state === "ok" ? "ok" : oracle.state === "down" ? "bad" : "warn"
 	return (
-		<section className={`glass ${styles.guards}`}>
-			<span className="small muted">Checked on every action:</span>
-			<span
-				className={`badge ${badge(b.address ? b.tbill?.authorized : undefined)}`}
-			>
+		<section className={styles.guards} aria-label="On-chain safety guards">
+			<span className={styles.guardItem}>
+				<span
+					className={`${styles.guardDot} ${dotTone(b.address ? b.tbill?.authorized : undefined)}`}
+				/>
 				Wallet allowlisted
 			</span>
-			<span
-				className={`badge ${badge(b.address ? !b.position?.frozen : undefined)}`}
-			>
-				tTBILL not frozen
+			<span className={styles.guardItem}>
+				<span
+					className={`${styles.guardDot} ${dotTone(b.address ? !b.position?.frozen : undefined)}`}
+				/>
+				tTBILL active
 			</span>
-			<span
-				className={`badge ${oracle.state === "ok" ? "b-ok" : oracle.state === "down" ? "b-bad" : "b-warn"}`}
-				title={oracle.text}
-			>
-				{oracle.state === "ok"
+			<span className={styles.guardItem} title={oracle.text}>
+				<span className={`${styles.guardDot} ${oracleTone}`} />
+				{oracle.state === "ok" || oracle.state === "closed"
 					? oracle.text
-					: oracle.state === "closed"
-						? oracle.text
-						: "No safe price"}
+					: "No safe price"}
 			</span>
-			<span
-				className={`badge ${b.issuer?.bondOk === false ? "b-bad" : "b-gold"}`}
-			>
-				Issuer bond {b.issuer ? formatTokenWhole(b.issuer.bond) : dash} USDC
+			<span className={styles.guardItem}>
+				<span
+					className={`${styles.guardDot} ${b.issuer?.bondOk === false ? "bad" : "gold"}`}
+				/>
+				Issuer bond {b.issuer ? `${formatTokenWhole(b.issuer.bond)} USDC` : dash}
 			</span>
 			<Link to="/oracle" className={styles.guardsLink}>
-				How prices are formed
+				Inspect oracle →
 			</Link>
 		</section>
 	)
