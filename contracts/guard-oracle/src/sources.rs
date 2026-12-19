@@ -19,6 +19,11 @@ pub enum Raw {
     Failed,
 }
 
+/// Maximum future timestamp drift accepted from external feeds (5 minutes).
+/// Prevents a broken feed returning far-future timestamps (or ms instead of s)
+/// from saturating age to 0 and looking fresh forever.
+pub const MAX_FUTURE_DRIFT_SECS: u64 = 300;
+
 pub fn read(e: &Env, asset: &Asset, src: &SourceCfg, now: u64) -> SourceReading {
     let raw = match &src.kind {
         SourceKind::Push(_) => match storage::pushed(e, asset, src.id) {
@@ -31,7 +36,9 @@ pub fn read(e: &Env, asset: &Asset, src: &SourceCfg, now: u64) -> SourceReading 
     };
 
     match raw {
-        Raw::Price(price, timestamp) if price > 0 => {
+        Raw::Price(price, timestamp)
+            if price > 0 && timestamp <= now.saturating_add(MAX_FUTURE_DRIFT_SECS) =>
+        {
             let status = if age(now, timestamp) > src.max_age_secs {
                 SourceStatus::Stale
             } else {

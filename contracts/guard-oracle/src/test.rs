@@ -245,6 +245,13 @@ fn set_asset_rejects_bad_configs() {
         Err(Ok(OracleError::InvalidConfig.into()))
     );
 
+    let mut cfg = t.oracle.asset_cfg(&t.tbill);
+    cfg.closed_haircut_bps = 10_000; // 100% haircut would yield price 0
+    assert_eq!(
+        t.oracle.try_set_asset(&t.tbill, &cfg, &admin),
+        Err(Ok(OracleError::InvalidConfig.into()))
+    );
+
     assert_eq!(
         t.oracle.assets(),
         vec![&t.env, t.usdc.clone(), t.tbill.clone()]
@@ -567,4 +574,55 @@ fn set_asset_needs_owner() {
     let cfg = t.oracle.asset_cfg(&t.usdc);
     t.env.set_auths(&[]);
     t.oracle.set_asset(&t.usdc, &cfg, &t.issuer);
+}
+
+#[test]
+fn far_future_external_timestamp_is_rejected_as_failed() {
+    let t = setup();
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    // Reflector returns a far-future timestamp (> 300s drift): must fail, not stay fresh forever
+    t.reflector.set(&ONE, &(MON_OPEN + 600));
+    assert_eq!(t.oracle.safe_price(&t.usdc).price, ONE);
+    let d = t.oracle.price_detail(&t.usdc);
+    assert_eq!(status_of(&d, 1), SourceStatus::Failed);
+    assert_eq!(d.used, 2);
+}
+
+#[test]
+fn quote_conversion_overflow_returns_invalid_price_without_panicking() {
+    let t = setup();
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    let huge = i128::MAX / 2;
+    publish_tbill(&t, huge, huge, huge, MON_OPEN - HOUR);
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::InvalidPrice))
+    );
+    let d = t.oracle.price_detail(&t.tbill);
+    assert_eq!(d.price, 0);
+    assert_eq!(d.error, OracleError::InvalidPrice as u32);
+}
+
+#[test]
+fn rotating_publisher_and_removing_asset_clear_pushed_prices() {
+    let t = setup();
+    publish_tbill(&t, ONE, ONE, ONE, MON_OPEN);
+    assert!(t.oracle.pushed_price(&t.tbill, &1).is_some());
+
+    // Rotating NAV key clears the old pushed value and lets the new key publish at the same ts
+    let new_key = Address::generate(&t.env);
+    t.oracle.set_publisher(&t.tbill, &1, &new_key);
+    assert_eq!(t.oracle.pushed_price(&t.tbill, &1), None);
+    t.oracle.publish(&new_key, &t.tbill, &1, &ONE, &MON_OPEN);
+
+    // Removing an asset clears every Push source's stored price
+    let cfg = t.oracle.asset_cfg(&t.tbill);
+    t.oracle.remove_asset(&t.tbill);
+    assert_eq!(t.oracle.pushed_price(&t.tbill, &1), None);
+    assert_eq!(t.oracle.pushed_price(&t.tbill, &2), None);
+    assert_eq!(t.oracle.pushed_price(&t.tbill, &3), None);
+
+    // Re-adding the asset starts clean (no lingering stale readings)
+    t.oracle.set_asset(&t.tbill, &cfg, &t.issuer);
+    assert_eq!(t.oracle.pushed_price(&t.tbill, &1), None);
 }

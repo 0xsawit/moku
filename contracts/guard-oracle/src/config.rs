@@ -10,7 +10,7 @@ pub fn validate_asset(asset: &Asset, cfg: &AssetCfg) -> Result<(), OracleError> 
     if n == 0 || n > MAX_SOURCES || cfg.quorum == 0 || cfg.quorum > n {
         return Err(OracleError::InvalidConfig);
     }
-    if cfg.max_deviation_bps > BPS_U32 || cfg.closed_haircut_bps > BPS_U32 {
+    if cfg.max_deviation_bps > BPS_U32 || cfg.closed_haircut_bps >= BPS_U32 {
         return Err(OracleError::InvalidConfig);
     }
     if let Quote::Asset(q) = &cfg.quote

@@ -44,9 +44,17 @@ pub fn evaluate(e: &Env, asset: &Asset) -> Evaluation {
             Some(quote_cfg) => evaluate_usd(e, quote, &quote_cfg).result,
             None => Err(OracleError::AssetNotSupported),
         };
-        eval.result = quote_price.map(|q| PriceData {
-            price: mul_div_floor(price.price, PRICE_SCALE, q.price),
-            timestamp: price.timestamp.min(q.timestamp),
+        eval.result = quote_price.and_then(|q| {
+            let quoted = price
+                .price
+                .checked_mul(PRICE_SCALE)
+                .map(|prod| prod / q.price)
+                .filter(|&p| p > 0)
+                .ok_or(OracleError::InvalidPrice)?;
+            Ok(PriceData {
+                price: quoted,
+                timestamp: price.timestamp.min(q.timestamp),
+            })
         });
     }
     eval
@@ -157,9 +165,14 @@ fn closed_nav(
     let mut r = readings.get_unchecked(i);
     match validate_nav(cfg, readings, i, now) {
         Ok(nav) => {
+            let price = mul_div_floor(nav.price, BPS - cfg.closed_haircut_bps as i128, BPS);
+            if price <= 0 {
+                r.status = SourceStatus::Failed;
+                readings.set(i, r);
+                return (Err(OracleError::InvalidPrice), 0);
+            }
             r.status = SourceStatus::Used;
             readings.set(i, r);
-            let price = mul_div_floor(nav.price, BPS - cfg.closed_haircut_bps as i128, BPS);
             (
                 Ok(PriceData {
                     price,
