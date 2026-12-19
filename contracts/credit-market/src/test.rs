@@ -807,6 +807,25 @@ fn frozen_or_unpriced_positions_are_not_auctioned() {
     );
 }
 
+#[test]
+fn unauthorized_borrower_sac_cannot_block_liquidation() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    // Borrower loses SAC authorization (e.g. removes their own zero-balance
+    // trustline after depositing all tTBILL): must still be liquidatable.
+    t.tbill.set_authorized(&t.borrower, &false);
+
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 60);
+    let out = t.market.bid(&t.liq, &t.borrower, &(100 * UNIT));
+    assert!(out > 0);
+    // Remaining auction can still expire into redemption even without borrower SAC auth
+    advance(&t, 60);
+    assert!(a.end <= t.env.ledger().timestamp());
+    let claim_id = t.market.expire_auction(&t.borrower);
+    assert_eq!(claim_id, 1);
+}
+
 /// Unhealthy position, auction started, window over with no bids.
 /// Returns (claim id, frozen debt).
 fn expire_unsold(t: &T, nav: i128) -> (u64, i128) {

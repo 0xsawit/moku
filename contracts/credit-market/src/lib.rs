@@ -494,7 +494,7 @@ impl CreditMarket {
             return Err(MarketError::AuctionActive);
         }
         guards::active(&pos)?;
-        guards::not_frozen(e, &cfg, &borrower, &pos)?;
+        guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
 
         let debt = health::debt(&pos, &s);
         let params = guards::risk_params(e, &cfg);
@@ -562,7 +562,7 @@ impl CreditMarket {
         let mut pos = storage::position(e, &borrower);
         let mut a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
 
-        guards::not_frozen(e, &cfg, &borrower, &pos)?;
+        guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
         if !RegistryClient::new(e, &cfg.registry).is_liquidator(&cfg.collateral, &liquidator) {
             return Err(MarketError::NotApprovedLiquidator);
         }
@@ -650,7 +650,7 @@ impl CreditMarket {
         let mut pos = storage::position(e, &borrower);
         let a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
         let ended = e.ledger().timestamp() >= a.end;
-        guards::not_frozen(e, &cfg, &borrower, &pos)?;
+        guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
 
         let debt = health::debt(&pos, &s);
         let emptied = pos.collateral == 0;
