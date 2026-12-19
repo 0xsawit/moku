@@ -180,6 +180,7 @@ export const BidActions = ({
 				disabled={!a}
 			/>
 			<KeyValues
+				boxed={false}
 				rows={[
 					{
 						label: "Price now",
