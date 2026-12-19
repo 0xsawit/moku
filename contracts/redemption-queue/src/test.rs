@@ -322,3 +322,34 @@ fn set_market_needs_owner() {
     t.env.set_auths(&[]);
     t.queue.set_market(&Address::generate(&t.env), &true);
 }
+
+#[test]
+fn allowed_market_ttl_extends_on_reads_and_clears_on_disable() {
+    use moku_types::constants::DAY_IN_LEDGERS;
+    use soroban_sdk::testutils::storage::Persistent as _;
+
+    let t = setup();
+    // Advance 2 days so the remaining TTL drops below PERSISTENT_THRESHOLD
+    t.env
+        .ledger()
+        .with_mut(|l| l.sequence_number += 2 * DAY_IN_LEDGERS);
+    assert!(t.queue.is_market(&t.market.address));
+
+    let ttl = t.env.as_contract(&t.queue.address, || {
+        t.env
+            .storage()
+            .persistent()
+            .get_ttl(&storage::DataKey::AllowedMarket(t.market.address.clone()))
+    });
+    assert!(ttl >= 29 * DAY_IN_LEDGERS, "TTL was not extended: {ttl}");
+
+    t.queue.set_market(&t.market.address, &false);
+    assert!(!t.queue.is_market(&t.market.address));
+    let exists = t.env.as_contract(&t.queue.address, || {
+        t.env
+            .storage()
+            .persistent()
+            .has(&storage::DataKey::AllowedMarket(t.market.address.clone()))
+    });
+    assert!(!exists);
+}
