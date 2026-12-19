@@ -1233,3 +1233,64 @@ fn accruing_calls_always_write_the_state() {
     let writes = t.env.cost_estimate().resources().write_entries;
     assert!(writes >= 1, "accrue wrote {writes} entries");
 }
+
+#[test]
+fn fully_repaid_auction_and_redemption_account_work_without_oracle() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 85 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+
+    // Borrower repays 100% of their debt, then oracle goes stale (> 26 h)
+    t.usdc.mint(&t.borrower, &(10 * UNIT));
+    t.market.repay(&t.borrower, &t.borrower, &(710 * UNIT));
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    advance(&t, 27 * 3_600);
+
+    // Must still close the auction and allow collateral withdrawal without oracle
+    assert_eq!(t.market.expire_auction(&t.borrower), 0);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Active
+    );
+    t.market.withdraw_collateral(&t.borrower, &(1_000 * UNIT));
+
+    // Also check InRedemption: account() works without oracle and supply APR is 0
+    let t2 = setup();
+    let (_, debt) = expire_unsold(&t2, 80 * ONE / 100);
+    assert_eq!(t2.market.rates().1, 0); // all debt is frozen in redemption
+    advance(&t2, 27 * 3_600);
+    let acc = t2.market.account(&t2.borrower);
+    assert_eq!(acc.status, PositionStatus::InRedemption);
+    assert_eq!(acc.collateral, 0);
+    assert_eq!(acc.debt, debt);
+}
+
+#[test]
+fn dust_repay_burning_zero_shares_is_rejected() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(700 * UNIT));
+    advance(&t, YEAR); // borrow_index > INDEX_SCALE
+    t.market.accrue();
+    assert!(t.market.state().borrow_index > INDEX_SCALE);
+
+    // 1 stroop rounds down to 0 debt shares: must be rejected, not kept for free
+    let before = t.usdc_token.balance(&t.borrower);
+    assert_eq!(
+        t.market.try_repay(&t.borrower, &t.borrower, &1),
+        err(MarketError::InvalidAmount)
+    );
+    assert_eq!(t.usdc_token.balance(&t.borrower), before);
+}
+
+#[test]
+fn rate_model_validate_handles_u32_overflow() {
+    let bad = RateModel {
+        base_bps: u32::MAX,
+        slope1_bps: 1,
+        kink_bps: 8_000,
+        slope2_bps: 0,
+        reserve_factor_bps: 1_000,
+    };
+    assert_eq!(interest::validate(&bad), Err(MarketError::InvalidRateModel));
+}

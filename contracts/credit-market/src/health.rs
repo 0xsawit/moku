@@ -32,8 +32,15 @@ pub fn health_factor(value: i128, liq_threshold_bps: u32, debt: i128) -> i128 {
 }
 
 /// Health factor >= 1 at `price`; always true without debt.
+/// Equivalent to `health_factor(..) >= HF_SCALE` without the extra `HF_SCALE`
+/// multiply/divide.
 pub fn is_healthy(collateral: i128, price: i128, liq_threshold_bps: u32, debt: i128) -> bool {
-    health_factor(collateral_value(collateral, price), liq_threshold_bps, debt) >= HF_SCALE
+    debt <= 0
+        || mul_div_floor(
+            collateral_value(collateral, price),
+            liq_threshold_bps as i128,
+            BPS,
+        ) >= debt
 }
 
 /// tTBILL price (14 dp) at which the health factor reaches 1; 0 without debt.

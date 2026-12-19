@@ -126,7 +126,8 @@ impl CreditMarket {
         s.reserves -= amount;
         s.cash -= amount;
         storage::set_state(e, &s);
-        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+        let cfg = storage::config(e);
+        Self::debt_token(e, &cfg).transfer(&e.current_contract_address(), &to, &amount);
     }
 
     /// Lends `amount` tUSDC; mints mkUSDC shares to `from` and returns them.
@@ -158,7 +159,8 @@ impl CreditMarket {
             return Err(MarketError::InvalidAmount);
         }
 
-        Self::debt_token(e).transfer(&from, e.current_contract_address(), &amount);
+        let cfg = storage::config(e);
+        Self::debt_token(e, &cfg).transfer(&from, e.current_contract_address(), &amount);
         s.cash += amount;
         storage::set_state(e, &s);
         total_supply::mint(e, &from, shares);
@@ -181,11 +183,11 @@ impl CreditMarket {
         }
         let mut s = Self::accrue_now(e);
 
-        let amount = mul_div_floor(
-            shares,
-            interest::total_assets(&s),
-            total_supply::total_supply(e),
-        );
+        let supply = total_supply::total_supply(e);
+        if supply == 0 {
+            return Err(MarketError::InvalidAmount);
+        }
+        let amount = mul_div_floor(shares, interest::total_assets(&s), supply);
         if amount <= 0 {
             return Err(MarketError::InvalidAmount);
         }
@@ -200,7 +202,8 @@ impl CreditMarket {
 
         s.cash -= amount;
         storage::set_state(e, &s);
-        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+        let cfg = storage::config(e);
+        Self::debt_token(e, &cfg).transfer(&e.current_contract_address(), &to, &amount);
 
         WithdrawSupply { to, amount, shares }.publish(e);
         Ok(amount)
@@ -240,7 +243,7 @@ impl CreditMarket {
         guards::active(&pos)?;
         guards::bond_ok(e, &cfg)?;
 
-        TokenClient::new(e, &cfg.collateral).transfer(&from, e.current_contract_address(), &amount);
+        Self::collateral_token(e, &cfg).transfer(&from, e.current_contract_address(), &amount);
         pos.collateral += amount;
         s.booked_collateral += amount;
         storage::set_position(e, &from, &pos);
@@ -284,7 +287,7 @@ impl CreditMarket {
         s.booked_collateral -= amount;
         storage::set_position(e, &to, &pos);
         storage::set_state(e, &s);
-        TokenClient::new(e, &cfg.collateral).transfer(&e.current_contract_address(), &to, &amount);
+        Self::collateral_token(e, &cfg).transfer(&e.current_contract_address(), &to, &amount);
 
         CollateralOut {
             borrower: to,
@@ -333,7 +336,7 @@ impl CreditMarket {
         s.cash -= amount;
         storage::set_position(e, &borrower, &pos);
         storage::set_state(e, &s);
-        Self::debt_token(e).transfer(&e.current_contract_address(), &borrower, &amount);
+        Self::debt_token(e, &cfg).transfer(&e.current_contract_address(), &borrower, &amount);
 
         let debt_after = health::debt(&pos, &s);
         let hf_after = health::health_factor(value, params.liq_threshold_bps, debt_after);
@@ -373,8 +376,9 @@ impl CreditMarket {
             return Err(MarketError::NoDebt);
         }
 
+        let cfg = storage::config(e);
         let repaid = amount.min(debt);
-        Self::apply_repay(e, &from, amount, repaid, debt, &mut pos, &mut s);
+        Self::apply_repay(e, &cfg, &from, amount, repaid, debt, &mut pos, &mut s)?;
         storage::set_position(e, &on_behalf, &pos);
         storage::set_state(e, &s);
 
@@ -430,14 +434,18 @@ impl CreditMarket {
             return Err(MarketError::WrongStatus);
         }
 
-        let held = TokenClient::new(e, &cfg.collateral).balance(&e.current_contract_address());
+        let held = Self::collateral_token(e, &cfg).balance(&e.current_contract_address());
         let taken = (s.booked_collateral - held).min(pos.collateral);
         if taken <= 0 {
             return Err(MarketError::NoShortfall);
         }
-        if pos.status == PositionStatus::InAuction {
+        let cancelled_auction = if pos.status == PositionStatus::InAuction {
+            let a = storage::auction(e, &borrower);
             storage::remove_auction(e, &borrower);
-        }
+            a
+        } else {
+            None
+        };
 
         // The issuer took the collateral, so its bond repays the debt that
         // collateral backed: its share of the debt shares, rounded down
@@ -468,6 +476,13 @@ impl CreditMarket {
         storage::set_position(e, &borrower, &pos);
         storage::set_state(e, &s);
 
+        if let Some(a) = cancelled_auction {
+            AuctionClosed {
+                borrower: borrower.clone(),
+                repaid_total: a.repaid,
+            }
+            .publish(e);
+        }
         ClawbackDetected {
             borrower,
             taken,
@@ -507,7 +522,7 @@ impl CreditMarket {
         let auction = Auction {
             start: now,
             end: now + params.auction_window_secs,
-            max_repay: mul_div_floor(debt, params.close_factor_bps as i128, BPS),
+            max_repay: mul_div_floor(debt, params.close_factor_bps as i128, BPS).max(1),
             repaid: 0,
         };
         pos.status = PositionStatus::InAuction;
@@ -563,7 +578,8 @@ impl CreditMarket {
         let mut a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
 
         guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
-        if !RegistryClient::new(e, &cfg.registry).is_liquidator(&cfg.collateral, &liquidator) {
+        let registry = RegistryClient::new(e, &cfg.registry);
+        if !registry.is_liquidator(&cfg.collateral, &liquidator) {
             return Err(MarketError::NotApprovedLiquidator);
         }
         // checked here for a clear error; the SAC would refuse the transfer (#11)
@@ -575,7 +591,7 @@ impl CreditMarket {
         }
 
         let debt = health::debt(&pos, &s);
-        let params = guards::risk_params(e, &cfg);
+        let params = registry.risk_params(&cfg.collateral);
         let price = guards::price(e, &cfg)?;
         // only unhealthy positions can be liquidated, at bid time too
         if health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt) {
@@ -595,7 +611,16 @@ impl CreditMarket {
             return Err(MarketError::InvalidAmount);
         }
 
-        Self::apply_repay(e, &liquidator, requested, repay, debt, &mut pos, &mut s);
+        Self::apply_repay(
+            e,
+            &cfg,
+            &liquidator,
+            requested,
+            repay,
+            debt,
+            &mut pos,
+            &mut s,
+        )?;
         pos.collateral -= out;
         s.booked_collateral -= out;
         a.repaid += repay;
@@ -618,11 +643,7 @@ impl CreditMarket {
         }
         storage::set_position(e, &borrower, &pos);
         storage::set_state(e, &s);
-        TokenClient::new(e, &cfg.collateral).transfer(
-            &e.current_contract_address(),
-            &liquidator,
-            &out,
-        );
+        Self::collateral_token(e, &cfg).transfer(&e.current_contract_address(), &liquidator, &out);
 
         Bid {
             borrower: borrower.clone(),
@@ -661,15 +682,16 @@ impl CreditMarket {
 
         let debt = health::debt(&pos, &s);
         let emptied = pos.collateral == 0;
-        let recovered = !emptied && {
-            let params = guards::risk_params(e, &cfg);
-            let price = match guards::price(e, &cfg) {
-                Ok(price) => price,
-                Err(_) if !ended => return Err(MarketError::AuctionNotEnded),
-                Err(err) => return Err(err),
-            };
-            health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt)
-        };
+        let recovered = !emptied
+            && (debt == 0 || {
+                let params = guards::risk_params(e, &cfg);
+                let price = match guards::price(e, &cfg) {
+                    Ok(price) => price,
+                    Err(_) if !ended => return Err(MarketError::AuctionNotEnded),
+                    Err(err) => return Err(err),
+                };
+                health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt)
+            });
         if !ended && !recovered && !emptied {
             return Err(MarketError::AuctionNotEnded);
         }
@@ -699,7 +721,7 @@ impl CreditMarket {
 
         let market = e.current_contract_address();
         let queue = guards::issuer_info(e, &cfg).redemption_queue;
-        TokenClient::new(e, &cfg.collateral).transfer(&market, &queue, &collateral);
+        Self::collateral_token(e, &cfg).transfer(&market, &queue, &collateral);
         // the market is the calling contract, so its auth for enqueue is implicit
         let claim_id =
             QueueClient::new(e, &queue).enqueue(&market, &borrower, &cfg.collateral, &collateral);
@@ -767,7 +789,7 @@ impl CreditMarket {
         storage::remove_redemption(e, claim_id);
         storage::set_state(e, &s);
         if surplus > 0 {
-            Self::pay_surplus(e, &r.borrower, surplus);
+            Self::pay_surplus(e, &cfg, &r.borrower, surplus);
         }
 
         RedemptionSettled {
@@ -790,7 +812,8 @@ impl CreditMarket {
             return Err(MarketError::InvalidAmount);
         }
         storage::set_unclaimed(e, &to, 0);
-        Self::debt_token(e).transfer(&e.current_contract_address(), &to, &amount);
+        let cfg = storage::config(e);
+        Self::debt_token(e, &cfg).transfer(&e.current_contract_address(), &to, &amount);
         SurplusClaimed {
             borrower: to,
             amount,
@@ -812,8 +835,8 @@ impl CreditMarket {
         let pos = storage::position(e, &who);
         let debt = Self::position_debt(e, &pos, &s);
 
-        let (value, limit, hf, liq_px) = if pos.collateral == 0 && debt == 0 {
-            (0, 0, i128::MAX, 0)
+        let (value, limit, hf, liq_px) = if pos.collateral == 0 {
+            (0, 0, if debt == 0 { i128::MAX } else { 0 }, 0)
         } else {
             let params = guards::risk_params(e, &cfg);
             let price = guards::price(e, &cfg).unwrap_or_else(|err| panic_with_error!(e, err));
@@ -889,39 +912,47 @@ impl CreditMarket {
     /// (borrow APR bps, supply APR bps) at the current utilization.
     pub fn rates(e: &Env) -> (u32, u32) {
         let r = storage::rate(e);
-        let u = interest::utilization_bps(&Self::current_state(e));
-        (
-            interest::borrow_apr_bps(&r, u),
-            interest::supply_apr_bps(&r, u),
-        )
+        let s = Self::current_state(e);
+        let borrow = interest::borrow_apr_bps(&r, interest::utilization_bps(&s));
+        let supply = interest::supply_apr_bps(&r, borrow, interest::earning_utilization_bps(&s));
+        (borrow, supply)
     }
 }
 
 impl CreditMarket {
-    fn debt_token(e: &Env) -> TokenClient<'_> {
-        TokenClient::new(e, &storage::config(e).debt)
+    fn debt_token<'a>(e: &'a Env, cfg: &Config) -> TokenClient<'a> {
+        TokenClient::new(e, &cfg.debt)
+    }
+
+    fn collateral_token<'a>(e: &'a Env, cfg: &Config) -> TokenClient<'a> {
+        TokenClient::new(e, &cfg.collateral)
     }
 
     /// Takes exactly `signed` tUSDC from `payer` (the amount they signed for,
     /// see `repay`), refunds what `repaid` didn't need and burns the matching
     /// debt shares: all of them on a full repay, otherwise rounded down
-    /// (against the borrower).
+    /// (against the borrower). Rejects dust repays that burn 0 shares.
+    #[allow(clippy::too_many_arguments)]
     fn apply_repay(
         e: &Env,
+        cfg: &Config,
         payer: &Address,
         signed: i128,
         repaid: i128,
         debt: i128,
         pos: &mut Position,
         s: &mut MarketState,
-    ) {
+    ) -> Result<(), MarketError> {
         let shares = if repaid == debt {
             pos.debt_shares
         } else {
             mul_div_floor(repaid, INDEX_SCALE, s.borrow_index)
         };
+        if shares == 0 {
+            return Err(MarketError::InvalidAmount);
+        }
         let market = e.current_contract_address();
-        let token = Self::debt_token(e);
+        let token = Self::debt_token(e, cfg);
         token.transfer(payer, &market, &signed);
         if signed > repaid {
             token.transfer(&market, payer, &(signed - repaid));
@@ -929,6 +960,7 @@ impl CreditMarket {
         pos.debt_shares -= shares;
         s.total_debt_shares -= shares;
         s.cash += repaid;
+        Ok(())
     }
 
     /// Interest-bearing debt, or the frozen debt while `InRedemption`.
@@ -979,9 +1011,9 @@ impl CreditMarket {
     /// Sends a redemption surplus to the borrower. If the transfer fails
     /// (no trustline, deauthorized), it is kept for `claim_surplus`, so one
     /// borrower can't block the issuer's settle.
-    fn pay_surplus(e: &Env, borrower: &Address, amount: i128) {
+    fn pay_surplus(e: &Env, cfg: &Config, borrower: &Address, amount: i128) {
         let sent =
-            Self::debt_token(e).try_transfer(&e.current_contract_address(), borrower, &amount);
+            Self::debt_token(e, cfg).try_transfer(&e.current_contract_address(), borrower, &amount);
         if !matches!(sent, Ok(Ok(()))) {
             storage::set_unclaimed(e, borrower, storage::unclaimed(e, borrower) + amount);
         }
