@@ -363,7 +363,7 @@ export const BorrowActions = ({
 			{b.address && b.view && next && (
 				<HealthPreview current={current} next={next.healthFactor} />
 			)}
-			{summary.length > 0 && <KeyValues rows={summary} />}
+			{summary.length > 0 && <KeyValues boxed={false} rows={summary} />}
 			<button
 				type="button"
 				className="btn btn-gold btn-lg"
