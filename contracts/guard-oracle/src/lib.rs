@@ -242,7 +242,7 @@ impl GuardOracle {
 
     /// SEP-40: `safe_price` or `None`.
     pub fn lastprice(e: &Env, asset: Asset) -> Option<PriceData> {
-        price::evaluate(e, &asset).result.ok()
+        Self::safe_price(e, asset).ok()
     }
 
     /// SEP-40 history read. No history is kept, so always `None`.

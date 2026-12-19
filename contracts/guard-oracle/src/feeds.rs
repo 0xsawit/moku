@@ -15,10 +15,8 @@ pub trait Sep40Feed {
 
 pub fn read_sep40(e: &Env, src: &Sep40Source) -> Raw {
     match Sep40Client::new(e, &src.contract).try_lastprice(&src.asset) {
-        Ok(Ok(Some(p))) => match rescale(p.price, src.decimals) {
-            Some(price) => Raw::Price(price, p.timestamp),
-            None => Raw::Failed,
-        },
+        Ok(Ok(Some(p))) => rescale(p.price, src.decimals)
+            .map_or(Raw::Failed, |price| Raw::Price(price, p.timestamp)),
         Ok(Ok(None)) => Raw::Missing,
         _ => Raw::Failed,
     }
@@ -49,15 +47,13 @@ pub fn read_redstone(e: &Env, src: &RedStoneSource) -> Raw {
     else {
         return Raw::Failed;
     };
-    let price = data
-        .price
+    data.price
         .to_u128()
         .and_then(|p| i128::try_from(p).ok())
-        .and_then(|p| rescale(p, REDSTONE_DECIMALS));
-    match price {
-        Some(p) => Raw::Price(p, data.package_timestamp / 1000),
-        None => Raw::Failed,
-    }
+        .and_then(|p| rescale(p, REDSTONE_DECIMALS))
+        .map_or(Raw::Failed, |p| {
+            Raw::Price(p, data.package_timestamp / 1000)
+        })
 }
 
 #[contracttype]
@@ -86,14 +82,11 @@ pub trait ChainlinkFeed {
 
 pub fn read_chainlink(e: &Env, src: &ChainlinkSource) -> Raw {
     match ChainlinkClient::new(e, &src.proxy).try_latest_round(&src.data_id, &src.decimals) {
-        Ok(Ok(round)) => match round
+        Ok(Ok(round)) => round
             .answer
             .to_i128()
             .and_then(|a| rescale(a, src.decimals))
-        {
-            Some(price) => Raw::Price(price, round.timestamp),
-            None => Raw::Failed,
-        },
+            .map_or(Raw::Failed, |price| Raw::Price(price, round.timestamp)),
         Err(Ok(ProxyReadError::NoDataPresent)) => Raw::Missing,
         _ => Raw::Failed,
     }

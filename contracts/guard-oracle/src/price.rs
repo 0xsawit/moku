@@ -7,9 +7,7 @@
 //!    than `max_deviation_bps` from it, median again, require the quorum.
 //! 4. If the asset has a quote asset, divide by the quote's price.
 
-use moku_types::{
-    Asset, BPS, CLOSED_NAV_MAX_AGE_SECS, OracleError, PRICE_SCALE, PriceData, math::mul_div_floor,
-};
+use moku_types::{Asset, BPS, CLOSED_NAV_MAX_AGE_SECS, OracleError, PRICE_SCALE, PriceData};
 use soroban_sdk::{Env, Vec};
 
 use crate::config::MAX_SOURCES;
@@ -165,7 +163,8 @@ fn closed_nav(
     let mut r = readings.get_unchecked(i);
     match validate_nav(cfg, readings, i, now) {
         Ok(nav) => {
-            let price = mul_div_floor(nav.price, BPS - cfg.closed_haircut_bps as i128, BPS);
+            let factor = BPS - cfg.closed_haircut_bps as i128;
+            let price = (nav.price / BPS) * factor + (nav.price % BPS) * factor / BPS;
             if price <= 0 {
                 r.status = SourceStatus::Failed;
                 readings.set(i, r);

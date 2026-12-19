@@ -24,6 +24,14 @@ pub fn validate_asset(asset: &Asset, cfg: &AssetCfg) -> Result<(), OracleError> 
 
     let mut nav_sources = 0;
     for (i, src) in cfg.sources.iter().enumerate() {
+        if src.max_age_secs == 0 {
+            return Err(OracleError::InvalidConfig);
+        }
+        match &src.kind {
+            SourceKind::Sep40(s) if s.decimals > 38 => return Err(OracleError::InvalidConfig),
+            SourceKind::Chainlink(s) if s.decimals > 38 => return Err(OracleError::InvalidConfig),
+            _ => {}
+        }
         // ids must be unique: they key the pushed prices
         for other in cfg.sources.iter().skip(i + 1) {
             if other.id == src.id {
@@ -44,7 +52,10 @@ pub fn validate_asset(asset: &Asset, cfg: &AssetCfg) -> Result<(), OracleError> 
 }
 
 pub fn validate_hours(h: &MarketHours) -> Result<(), OracleError> {
-    if h.open_secs_utc >= h.close_secs_utc || h.close_secs_utc > 86_400 || h.weekdays_mask > 0x7f {
+    if h.open_secs_utc >= h.close_secs_utc
+        || h.close_secs_utc > 86_400
+        || !(1..=0x7f).contains(&h.weekdays_mask)
+    {
         return Err(OracleError::InvalidConfig);
     }
     Ok(())

@@ -252,6 +252,35 @@ fn set_asset_rejects_bad_configs() {
         Err(Ok(OracleError::InvalidConfig.into()))
     );
 
+    let mut bad_hours = nyse();
+    bad_hours.weekdays_mask = 0;
+    assert_eq!(
+        t.oracle.try_set_market_hours(&t.tbill, &bad_hours),
+        Err(Ok(OracleError::InvalidConfig.into()))
+    );
+
+    let mut cfg = t.oracle.asset_cfg(&t.tbill);
+    let mut src = cfg.sources.get_unchecked(0);
+    src.max_age_secs = 0;
+    cfg.sources.set(0, src);
+    assert_eq!(
+        t.oracle.try_set_asset(&t.tbill, &cfg, &admin),
+        Err(Ok(OracleError::InvalidConfig.into()))
+    );
+
+    let mut usdc_cfg = t.oracle.asset_cfg(&t.usdc);
+    let mut sep_src = usdc_cfg.sources.get_unchecked(0);
+    sep_src.kind = SourceKind::Sep40(Sep40Source {
+        contract: t.reflector.address.clone(),
+        asset: t.usdc.clone(),
+        decimals: 39,
+    });
+    usdc_cfg.sources.set(0, sep_src);
+    assert_eq!(
+        t.oracle.try_set_asset(&t.usdc, &usdc_cfg, &t.owner),
+        Err(Ok(OracleError::InvalidConfig.into()))
+    );
+
     assert_eq!(
         t.oracle.assets(),
         vec![&t.env, t.usdc.clone(), t.tbill.clone()]
@@ -601,6 +630,16 @@ fn quote_conversion_overflow_returns_invalid_price_without_panicking() {
     let d = t.oracle.price_detail(&t.tbill);
     assert_eq!(d.price, 0);
     assert_eq!(d.error, OracleError::InvalidPrice as u32);
+
+    // Closed-market haircut also never panics on huge NAV values
+    t.oracle.set_force_closed(&t.tbill, &true);
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::InvalidPrice))
+    );
+    let d_closed = t.oracle.price_detail(&t.tbill);
+    assert_eq!(d_closed.price, 0);
+    assert_eq!(d_closed.error, OracleError::InvalidPrice as u32);
 }
 
 #[test]
