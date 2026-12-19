@@ -1,7 +1,9 @@
 import {
 	createContext,
 	useCallback,
+	useEffect,
 	useMemo,
+	useRef,
 	useState,
 	type ReactNode,
 } from "react"
@@ -44,14 +46,36 @@ let counter = 0
 
 export const NotificationProvider = ({ children }: { children: ReactNode }) => {
 	const [notifications, setNotifications] = useState<Notification[]>([])
+	const autoTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+	const fadeTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+
+	useEffect(() => {
+		const autoTimers = autoTimersRef.current
+		const fadeTimers = fadeTimersRef.current
+		return () => {
+			for (const t of autoTimers.values()) clearTimeout(t)
+			for (const t of fadeTimers.values()) clearTimeout(t)
+			autoTimers.clear()
+			fadeTimers.clear()
+		}
+	}, [])
 
 	const dismiss = useCallback((id: string) => {
+		const pendingAuto = autoTimersRef.current.get(id)
+		if (pendingAuto) {
+			clearTimeout(pendingAuto)
+			autoTimersRef.current.delete(id)
+		}
+		if (fadeTimersRef.current.has(id)) return
+
 		setNotifications((prev) =>
 			prev.map((n) => (n.id === id ? { ...n, isVisible: false } : n)),
 		)
-		setTimeout(() => {
+		const fadeTimer = setTimeout(() => {
+			fadeTimersRef.current.delete(id)
 			setNotifications((prev) => prev.filter((n) => n.id !== id))
 		}, FADE)
+		fadeTimersRef.current.set(id, fadeTimer)
 	}, [])
 
 	const addNotification = useCallback(
@@ -61,7 +85,11 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
 				...prev,
 				{ id, message, type, link, isVisible: true },
 			])
-			setTimeout(() => dismiss(id), DURATION[type] ?? DEFAULT_DURATION)
+			const autoTimer = setTimeout(() => {
+				autoTimersRef.current.delete(id)
+				dismiss(id)
+			}, DURATION[type] ?? DEFAULT_DURATION)
+			autoTimersRef.current.set(id, autoTimer)
 		},
 		[dismiss],
 	)

@@ -20,7 +20,57 @@ const LABEL: Record<Step, string> = {
 	tokens: "Get test tokens",
 }
 
-const dismissKey = (address: string) => `moku-onboarded-${address}`
+const STORAGE_KEY = "moku:onboarded:v1"
+const legacyDismissKey = (address: string) => `moku-onboarded-${address}`
+
+/** In-memory cache of dismissed addresses to avoid repeated localStorage reads. */
+let dismissedCache: Set<string> | null = null
+
+const getDismissedSet = (): Set<string> => {
+	if (dismissedCache) return dismissedCache
+	const set = new Set<string>()
+	try {
+		const raw = localStorage.getItem(STORAGE_KEY)
+		if (raw) {
+			const parsed: unknown = JSON.parse(raw)
+			if (Array.isArray(parsed)) {
+				for (const item of parsed) {
+					if (typeof item === "string") set.add(item)
+				}
+			}
+		}
+	} catch {
+		// Private mode, disabled storage, or corrupted value: fall back safely.
+	}
+	dismissedCache = set
+	return set
+}
+
+const isAddressDismissed = (address: string): boolean => {
+	const set = getDismissedSet()
+	if (set.has(address)) return true
+	try {
+		if (localStorage.getItem(legacyDismissKey(address)) === "1") {
+			set.add(address)
+			localStorage.setItem(STORAGE_KEY, JSON.stringify([...set]))
+			localStorage.removeItem(legacyDismissKey(address))
+			return true
+		}
+	} catch {
+		// Ignore storage restrictions.
+	}
+	return false
+}
+
+const markAddressDismissed = (address: string) => {
+	const set = getDismissedSet()
+	set.add(address)
+	try {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify([...set]))
+	} catch {
+		// Private mode or quota exceeded: dismissal still holds for this session.
+	}
+}
 
 /**
  * Three steps from a fresh wallet to one that can use Moku on testnet:
@@ -39,8 +89,7 @@ export const GetStarted = () => {
 	const [hiddenFor, setHiddenFor] = useState<string>()
 	const dismissed =
 		Boolean(address) &&
-		(hiddenFor === address ||
-			localStorage.getItem(dismissKey(address ?? "")) === "1")
+		(hiddenFor === address || (address ? isAddressDismissed(address) : false))
 
 	const w = wallet.data
 	if (!address || watching || !w || dismissed) return null
@@ -142,7 +191,7 @@ export const GetStarted = () => {
 					type="button"
 					className="btn btn-sm"
 					onClick={() => {
-						localStorage.setItem(dismissKey(address), "1")
+						markAddressDismissed(address)
 						setHiddenFor(address)
 					}}
 				>
