@@ -7,9 +7,16 @@
 .root {
 	--logo: #f4f6fa;
 
-	--lp-font-display: "Outfit", "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
+	--lp-font-display:
+		"Outfit", "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
 	--lp-font-body: "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
-	--lp-font-mono: var(--font-mono, "Geist Mono", ui-monospace, SFMono-Regular, monospace);
+	--lp-font-mono: var(
+		--font-mono,
+		"Geist Mono",
+		ui-monospace,
+		SFMono-Regular,
+		monospace
+	);
 
 	/* Strict 3-step body scale below hero */
 	--lp-text-heading: clamp(1.75rem, 2.75vw, 2.35rem);
@@ -376,6 +383,12 @@
 	color: var(--lp-text-muted);
 }
 
+.heroNote {
+	margin: 0;
+	font-size: 0.875rem;
+	color: var(--lp-text-muted);
+}
+
 .primaryCta {
 	display: inline-flex;
 	align-items: center;
@@ -478,6 +491,28 @@
 /* ==========================================================================
    Section 1: Alternating 50/50 Glassmorphic Feature Showcases
    ========================================================================== */
+
+.problemSection {
+	max-width: 1160px;
+	margin: 0 auto;
+	padding: 104px 28px 24px;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	align-items: start;
+	gap: 64px;
+}
+
+.problemCopy {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.problemSource {
+	margin: 0;
+	font-size: 0.875rem;
+	color: var(--lp-text-muted);
+}
 
 .featuresSection {
 	max-width: 1160px;
@@ -968,6 +1003,11 @@
    ========================================================================== */
 
 @media (max-width: 960px) {
+	.problemSection {
+		grid-template-columns: 1fr;
+		gap: 24px;
+	}
+
 	.heroFrame {
 		padding: 40px 32px 36px;
 		min-height: 500px;

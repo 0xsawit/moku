@@ -125,13 +125,14 @@ export const HeroSection = () => {
 						<span className={styles.cornerBR} aria-hidden="true" />
 
 						<h1 className={styles.heroTitle}>
-							Issuer-aware credit infrastructure for Stellar
+							Borrow USDC against tokenized treasuries
 						</h1>
 
 						<div className={styles.heroLeadCol}>
 							<p className={styles.heroLead}>
-								Deposit tokenized treasuries, borrow USDC, and enforce native
-								Stellar compliance controls inside Soroban contracts.
+								Keep your fund position and get liquidity. Issuers keep their
+								freeze and clawback powers, and their USDC bond protects lenders
+								if collateral is clawed back.
 							</p>
 							<Link
 								to="/borrow"
@@ -142,6 +143,9 @@ export const HeroSection = () => {
 								<span>Launch app</span>
 								<ArrowRightIcon size={16} />
 							</Link>
+							<p className={styles.heroNote}>
+								Live on Stellar testnet with mock assets
+							</p>
 						</div>
 					</div>
 				</div>

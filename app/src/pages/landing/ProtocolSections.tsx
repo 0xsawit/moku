@@ -1,11 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { MokuLogo } from "../../components/brand/MokuLogo"
-import {
-	ArrowRightIcon,
-	CheckIcon,
-	ExternalIcon,
-} from "../../components/icons"
+import { ArrowRightIcon, CheckIcon, ExternalIcon } from "../../components/icons"
 import { deployment } from "../../config/deployment"
 import {
 	type IssuerData,
@@ -34,12 +30,25 @@ const DEMO_SNIPPET = `$ npm run demo
 # 2. Redemption    Zero-bid auction settles in queue (NAV - 0.5%)
 # 3. Reconcile     SAC freeze & clawback repaid via issuer bond`
 
-const RECONCILE_SNIPPET = `// Permissionless recovery after an issuer freeze + SAC clawback
-pub fn reconcile(env: Env, borrower: Address) -> Result<i128, Error> {
-    let deficit = credit_market::shortfall(&env, &borrower)?;
-    let repaid  = issuer_registry::draw_bond(&env, deficit)?;
-    credit_market::credit_lenders(&env, repaid);
-    Ok(repaid)
+const RECONCILE_SNIPPET = `// Excerpt from contracts/credit-market/src/lib.rs
+pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
+    // ...
+    guards::issuer_info(e, &cfg).issuer.require_auth();
+    let mut pos = storage::position(e, &borrower);
+    if !guards::is_frozen(e, &cfg, &borrower, &pos) {
+        return Err(MarketError::BorrowerNotFrozen);
+    }
+    // ...
+    let taken = (s.booked_collateral - held).min(pos.collateral);
+    // ...
+    let covered = if repaid > 0 {
+        Self::cover_from_bond(e, &cfg, &borrower, repaid, &mut s)
+    } else {
+        0
+    };
+    s.cash += covered;
+    // ...
+    Ok(taken)
 }`
 
 const DEPLOYED_CONTRACTS = [
@@ -68,12 +77,12 @@ export const ProtocolSections = ({
 		? formatBps(issuer.params.liq_threshold_bps, 0)
 		: "80%"
 	const bondValue = issuer
-		? `$${formatTokenWhole(issuer.bond)} bonded USDC`
-		: "bonded USDC reserve"
-	const supplyApr = market ? formatBps(market.supplyAprBps, 2) : "4.80%"
-	const ttbillUsed =
-		ttbillOracle?.detail.readings.filter((r) => r.status.tag === "Used")
-			.length ?? 3
+		? `issuer's $${formatTokenWhole(issuer.bond)} USDC bond`
+		: "issuer's USDC bond"
+	const supplyApr = market ? formatBps(market.supplyAprBps, 2) : undefined
+	const ttbillUsed = ttbillOracle?.detail.readings.filter(
+		(r) => r.status.tag === "Used",
+	).length
 
 	const copyText =
 		activeTab === "demo"
@@ -94,6 +103,28 @@ export const ProtocolSections = ({
 
 	return (
 		<>
+			{/* The problem Moku solves */}
+			<section
+				className={styles.problemSection}
+				aria-labelledby="problem-heading"
+			>
+				<h2 id="problem-heading" className={styles.sectionHeading}>
+					Stellar holds $3.56B in real-world assets. Only about 0.1% is
+					collateral.
+				</h2>
+				<div className={styles.problemCopy}>
+					<p className={styles.bodyText}>
+						Most lending protocols assume anyone can hold a token and sell it to
+						anyone. Permissioned funds don&apos;t work that way. Holders need
+						approval, issuers can freeze or claw back tokens, and most have no
+						on-chain market to sell into. Moku is built around those rules.
+					</p>
+					<p className={styles.problemSource}>
+						Stellar figures from RedStone, October 2026
+					</p>
+				</div>
+			</section>
+
 			{/* Section 1: Three Alternating 50/50 Glassmorphic Feature Showcases */}
 			<section
 				className={styles.featuresSection}
@@ -104,14 +135,11 @@ export const ProtocolSections = ({
 						<IssuerComplianceSchematic />
 					</div>
 					<div className={styles.featureCopyCol}>
-						<h2 className={styles.sectionHeading}>
-							Configurable compliance built into credit
-						</h2>
+						<h2 className={styles.sectionHeading}>Issuers stay in control</h2>
 						<p className={styles.bodyText}>
-							Enforce native Stellar asset flags directly inside Soroban
-							contracts. Approve KYC liquidators, publish daily NAV, and backstop
-							USDC suppliers with a bonded reserve while retaining statutory
-							freeze and clawback control.
+							Choose who can liquidate, publish the fund&apos;s NAV, and keep
+							the power to freeze or claw back tokens. In return, you post a
+							USDC bond that repays lenders if you claw back their collateral.
 						</p>
 						<Link
 							to="/issuer"
@@ -128,13 +156,12 @@ export const ProtocolSections = ({
 				<div className={`${styles.featureRow} ${styles.featureRowReverse}`}>
 					<div className={styles.featureCopyCol}>
 						<h2 className={styles.sectionHeading}>
-							Borrow USDC without interrupting treasury yield
+							Get USDC without selling your fund
 						</h2>
 						<p className={styles.bodyText}>
-							Deposit authorized tTBILL as collateral and draw up to {maxLtv}{" "}
-							LTV in instant USDC. Positions stay over-collateralized up to the{" "}
-							{liqThreshold} liquidation threshold without forcing fund
-							redemptions.
+							Deposit tTBILL and borrow up to {maxLtv} of its value in USDC.
+							Repay any time. Your loan can be liquidated only if debt rises
+							above {liqThreshold} of your collateral value.
 						</p>
 						<Link
 							to="/borrow"
@@ -157,13 +184,14 @@ export const ProtocolSections = ({
 					</div>
 					<div className={styles.featureCopyCol}>
 						<h2 className={styles.sectionHeading}>
-							Lend USDC with deterministic bad-debt defense
+							Earn yield on loans backed by T-bills
 						</h2>
 						<p className={styles.bodyText}>
-							Supply USDC for yield-bearing mkUSDC shares currently earning{" "}
-							{supplyApr} APR. Every impaired loan resolves through allowlisted
-							Dutch auctions, issuer redemption at NAV minus 0.5%, or one-call
-							bond reconciliation.
+							Supply USDC and receive mkUSDC shares that earn interest
+							{supplyApr ? `, currently ${supplyApr} APR` : ""}. Unhealthy loans
+							go to auction first, then to the issuer for redemption. The
+							issuer&apos;s bond covers shortfalls and clawbacks, up to its
+							balance.
 						</p>
 						<Link
 							to="/lend"
@@ -179,17 +207,14 @@ export const ProtocolSections = ({
 			</section>
 
 			{/* Section 2: Protocol Architecture Stack (Connected Frosted Glass Tree) */}
-			<section
-				className={styles.archSection}
-				aria-labelledby="arch-heading"
-			>
+			<section className={styles.archSection} aria-labelledby="arch-heading">
 				<div className={styles.centeredHeader}>
 					<h2 id="arch-heading" className={styles.sectionHeading}>
-						The contracts powering Moku
+						Four contracts, one market
 					</h2>
 					<p className={styles.centeredLead}>
-						Four modular Soroban contracts coordinate collateral custody,
-						issuer compliance, multi-feed pricing, and deterministic settlement.
+						The market holds collateral and loans. The other three handle issuer
+						rules, prices, and collateral that nobody bids on.
 					</p>
 				</div>
 
@@ -207,8 +232,8 @@ export const ProtocolSections = ({
 								<ArrowRightIcon size={15} />
 							</div>
 							<p className={styles.archCardText}>
-								Core tTBILL vault, mkUSDC shares, and {maxLtv} / {liqThreshold}{" "}
-								health engine.
+								Holds tTBILL, lends USDC, issues mkUSDC shares, and runs
+								liquidation auctions.
 							</p>
 						</div>
 					</Link>
@@ -237,7 +262,7 @@ export const ProtocolSections = ({
 									<ArrowRightIcon size={15} />
 								</div>
 								<p className={styles.archCardText}>
-									Stellar SAC flags, KYC liquidator allowlist, and {bondValue}.
+									Stores approved liquidators, risk limits, and the {bondValue}.
 								</p>
 							</div>
 						</Link>
@@ -255,8 +280,9 @@ export const ProtocolSections = ({
 									<ArrowRightIcon size={15} />
 								</div>
 								<p className={styles.archCardText}>
-									Median of {ttbillUsed} active feeds with staleness checks and
-									200 bps circuit guard.
+									Takes the median of{" "}
+									{ttbillUsed ? `${ttbillUsed} live` : "independent"} tTBILL
+									price sources and ignores any that are stale or too far off.
 								</p>
 							</div>
 						</Link>
@@ -274,8 +300,8 @@ export const ProtocolSections = ({
 									<ArrowRightIcon size={15} />
 								</div>
 								<p className={styles.archCardText}>
-									Dutch auction fallback settling collateral in USDC at NAV
-									minus 0.5%.
+									Takes collateral nobody bids on. The issuer buys it back at
+									NAV minus 0.5%.
 								</p>
 							</div>
 						</Link>
@@ -284,17 +310,14 @@ export const ProtocolSections = ({
 			</section>
 
 			{/* Section 3: Open by Default & Testnet Verification */}
-			<section
-				className={styles.devSection}
-				aria-labelledby="dev-heading"
-			>
+			<section className={styles.devSection} aria-labelledby="dev-heading">
 				<div className={styles.centeredHeader}>
 					<h2 id="dev-heading" className={styles.sectionHeading}>
-						Open by default, verifiable on testnet
+						Run it yourself on testnet
 					</h2>
 					<p className={styles.centeredLead}>
-						Reproduce every liquidation, redemption fallback, and clawback
-						reconciliation live on Stellar testnet from a single command.
+						One command runs a liquidation, a redemption, and a clawback on
+						Stellar testnet, and prints every transaction hash.
 					</p>
 				</div>
 
@@ -380,10 +403,10 @@ export const ProtocolSections = ({
 
 				<div className={styles.pillarsGrid}>
 					<div className={styles.pillarCol}>
-						<h3 className={styles.pillarTitle}>Native Stellar SAC flags</h3>
+						<h3 className={styles.pillarTitle}>Real Stellar asset controls</h3>
 						<p className={styles.pillarText}>
-							Auth required, auth revocable, and clawback enabled are enforced
-							directly by the Stellar ledger.
+							Holder approval, freeze, and clawback are enforced by Stellar
+							itself, not simulated in our contracts.
 						</p>
 						<a
 							href={`${EXPLORER_URL}/asset/TBILL-${deployment.issuer}`}
@@ -397,10 +420,10 @@ export const ProtocolSections = ({
 					</div>
 
 					<div className={styles.pillarCol}>
-						<h3 className={styles.pillarTitle}>Multi-feed price guard</h3>
+						<h3 className={styles.pillarTitle}>Prices that fail safe</h3>
 						<p className={styles.pillarText}>
-							Takes the median of independent feeds and halts borrows if
-							sources go stale or diverge past 200 bps.
+							If too few sources are fresh and within 2% of the median, new
+							borrows and liquidations stop.
 						</p>
 						<Link
 							to="/oracle"
@@ -414,10 +437,10 @@ export const ProtocolSections = ({
 					</div>
 
 					<div className={styles.pillarCol}>
-						<h3 className={styles.pillarTitle}>Bonded issuer backstop</h3>
+						<h3 className={styles.pillarTitle}>Clawbacks backed by a bond</h3>
 						<p className={styles.pillarText}>
-							One permissionless reconcile call draws from the issuer USDC bond
-							after a freeze and clawback.
+							After a freeze and clawback, the issuer calls reconcile and its
+							USDC bond repays the debt, up to the bond balance.
 						</p>
 						<Link
 							to="/issuer"
@@ -439,8 +462,7 @@ export const ProtocolSections = ({
 						<div className={styles.footerBrandCol}>
 							<MokuLogo width={88} />
 							<p className={styles.footerTagline}>
-								Issuer-aware RWA credit market built natively on Stellar
-								Soroban.
+								Borrow USDC against tokenized treasuries on Stellar.
 							</p>
 						</div>
 
