@@ -21,28 +21,135 @@ import { COLUMNS, TILES } from "./mosaic"
 const REPO = "https://github.com/0xsawit/moku"
 const dash = "—"
 
-const Mosaic = () => (
+const BUILT_ON = [
+	"Stellar",
+	"Soroban",
+	"Reflector",
+	"RedStone",
+	"Chainlink",
+	"USDC",
+] as const
+
+const KEY_POINTS = [
+	{
+		title: "Median oracle",
+		text: "2 of 3 fresh feeds, never one spot price",
+		to: "/oracle",
+	},
+	{
+		title: "Approved liquidators",
+		text: "Only issuer-approved wallets can buy collateral",
+		to: "/liquidate",
+	},
+	{
+		title: "Redemption fallback",
+		text: "No bids? The issuer redeems at NAV",
+		to: "/liquidate#queue",
+	},
+] as const
+
+const BORROW_ART = (
+	<>
+		<circle
+			cx="100"
+			cy="100"
+			r="78"
+			stroke="#FFFFFFD9"
+			strokeWidth="1.2"
+			fill="#FFFFFF0F"
+		/>
+		<path d="M45 155 L155 45" stroke="#F5C96A" strokeWidth="1.4" fill="none" />
+		<path
+			d="M60 170 L170 60 M78 182 L182 78"
+			stroke="#F5C96A"
+			strokeOpacity=".55"
+			strokeWidth="1.2"
+		/>
+	</>
+)
+
+const ISSUER_ART = (
+	<>
+		<path
+			d="M100 22 L164 46 V100 C164 140 136 168 100 180 C64 168 36 140 36 100 V46 Z"
+			stroke="#FFFFFFD9"
+			strokeWidth="1.2"
+			fill="#FFFFFF0F"
+		/>
+		<rect
+			x="72"
+			y="92"
+			width="56"
+			height="44"
+			rx="6"
+			stroke="#F5C96A"
+			strokeWidth="1.4"
+			fill="none"
+		/>
+		<path
+			d="M84 92 V78 a16 16 0 0 1 32 0 V92"
+			stroke="#F5C96A"
+			strokeWidth="1.4"
+			fill="none"
+		/>
+	</>
+)
+
+const LEND_ART = (
+	<>
+		<circle
+			cx="100"
+			cy="72"
+			r="50"
+			stroke="#FFFFFFD9"
+			strokeWidth="1.2"
+			fill="#FFFFFF0F"
+		/>
+		<circle
+			cx="100"
+			cy="128"
+			r="50"
+			stroke="#FFFFFFD9"
+			strokeWidth="1.2"
+			fill="#FFFFFF0F"
+		/>
+		<path d="M56 100 H144" stroke="#F5C96A" strokeWidth="1.4" fill="none" />
+	</>
+)
+
+/**
+ * Scope SVG `<linearGradient id="gg">` inside generated mosaic tiles so
+ * repeated tiles across columns/loops don't create duplicate DOM IDs.
+ */
+const buildColumnHtml = (tiles: string[], colIndex: number) => {
+	const half = (copy: number) =>
+		tiles
+			.map((name, tileIndex) => {
+				const raw = TILES[name] ?? ""
+				if (!raw.includes('id="gg"')) return raw
+				const uid = `gg-${colIndex}-${copy}-${tileIndex}`
+				return raw
+					.replaceAll('id="gg"', `id="${uid}"`)
+					.replaceAll("url(#gg)", `url(#${uid})`)
+			})
+			.join("")
+	return half(0) + half(1)
+}
+
+/** Precomputed static mosaic so theme toggles and market polls don't rebuild it. */
+const MOSAIC = (
 	<div className={styles.mosaic} aria-hidden="true">
-		{COLUMNS.map((col, i) => {
-			// each column holds its tiles twice and scrolls by half its height,
-			// so the loop is seamless
-			const html = col.tiles.map((t) => TILES[t] ?? "").join("")
-			return (
+		{COLUMNS.map((col, i) => (
+			<div key={i} className={styles.column} style={{ marginTop: col.offset }}>
 				<div
-					key={i}
-					className={styles.column}
-					style={{ marginTop: col.offset }}
-				>
-					<div
-						className={styles.track}
-						style={{
-							animation: `${col.direction === "up" ? "mk-up" : "mk-down"} ${col.seconds}s linear infinite`,
-						}}
-						dangerouslySetInnerHTML={{ __html: html + html }}
-					/>
-				</div>
-			)
-		})}
+					className={styles.track}
+					style={{
+						animation: `${col.direction === "up" ? "mk-up" : "mk-down"} ${col.seconds}s linear infinite`,
+					}}
+					dangerouslySetInnerHTML={{ __html: buildColumnHtml(col.tiles, i) }}
+				/>
+			</div>
+		))}
 	</div>
 )
 
@@ -141,9 +248,7 @@ const LandingPage = () => {
 			<div className={styles.page}>
 				<div className={styles.heroWrap}>
 					<div className={styles.mosaicFrame} aria-hidden="true">
-						<div className={styles.mosaicArea}>
-							<Mosaic />
-						</div>
+						<div className={styles.mosaicArea}>{MOSAIC}</div>
 						<div className={styles.fade} />
 					</div>
 					<div className={styles.heroContent}>
@@ -260,30 +365,7 @@ const LandingPage = () => {
 					text={`Deposit tTBILL and borrow up to ${maxLtv} of its value. Your fund keeps earning while the loan is open.`}
 					cta="Start borrowing"
 					to="/borrow"
-					art={
-						<>
-							<circle
-								cx="100"
-								cy="100"
-								r="78"
-								stroke="#FFFFFFD9"
-								strokeWidth="1.2"
-								fill="#FFFFFF0F"
-							/>
-							<path
-								d="M45 155 L155 45"
-								stroke="#F5C96A"
-								strokeWidth="1.4"
-								fill="none"
-							/>
-							<path
-								d="M60 170 L170 60 M78 182 L182 78"
-								stroke="#F5C96A"
-								strokeOpacity=".55"
-								strokeWidth="1.2"
-							/>
-						</>
-					}
+					art={BORROW_ART}
 				/>
 				<Feature
 					flip
@@ -292,32 +374,7 @@ const LandingPage = () => {
 					text="Allowlist, freeze and clawback keep working inside Moku. A USDC bond repays the debt if you claw back collateral."
 					cta="Issuer console"
 					to="/issuer"
-					art={
-						<>
-							<path
-								d="M100 22 L164 46 V100 C164 140 136 168 100 180 C64 168 36 140 36 100 V46 Z"
-								stroke="#FFFFFFD9"
-								strokeWidth="1.2"
-								fill="#FFFFFF0F"
-							/>
-							<rect
-								x="72"
-								y="92"
-								width="56"
-								height="44"
-								rx="6"
-								stroke="#F5C96A"
-								strokeWidth="1.4"
-								fill="none"
-							/>
-							<path
-								d="M84 92 V78 a16 16 0 0 1 32 0 V92"
-								stroke="#F5C96A"
-								strokeWidth="1.4"
-								fill="none"
-							/>
-						</>
-					}
+					art={ISSUER_ART}
 				/>
 				<Feature
 					tag="For lenders"
@@ -325,32 +382,7 @@ const LandingPage = () => {
 					text="Supply USDC to the pool. Approved liquidators, a redemption queue and the issuer bond stand behind every loan."
 					cta="Supply USDC"
 					to="/lend"
-					art={
-						<>
-							<circle
-								cx="100"
-								cy="72"
-								r="50"
-								stroke="#FFFFFFD9"
-								strokeWidth="1.2"
-								fill="#FFFFFF0F"
-							/>
-							<circle
-								cx="100"
-								cy="128"
-								r="50"
-								stroke="#FFFFFFD9"
-								strokeWidth="1.2"
-								fill="#FFFFFF0F"
-							/>
-							<path
-								d="M56 100 H144"
-								stroke="#F5C96A"
-								strokeWidth="1.4"
-								fill="none"
-							/>
-						</>
-					}
+					art={LEND_ART}
 				/>
 
 				<section className={styles.built}>
@@ -358,14 +390,7 @@ const LandingPage = () => {
 						Built on Stellar, priced by three oracles
 					</h2>
 					<div className={styles.chips}>
-						{[
-							"Stellar",
-							"Soroban",
-							"Reflector",
-							"RedStone",
-							"Chainlink",
-							"USDC",
-						].map((name) => (
+						{BUILT_ON.map((name) => (
 							<span key={name} className={`mono ${styles.chip}`}>
 								{name}
 							</span>
@@ -374,23 +399,7 @@ const LandingPage = () => {
 				</section>
 
 				<section className={styles.points}>
-					{[
-						{
-							title: "Median oracle",
-							text: "2 of 3 fresh feeds, never one spot price",
-							to: "/oracle",
-						},
-						{
-							title: "Approved liquidators",
-							text: "Only issuer-approved wallets can buy collateral",
-							to: "/liquidate",
-						},
-						{
-							title: "Redemption fallback",
-							text: "No bids? The issuer redeems at NAV",
-							to: "/liquidate#queue",
-						},
-					].map((p) => (
+					{KEY_POINTS.map((p) => (
 						<div key={p.title} className={styles.point}>
 							<span className={styles.pointTitle}>{p.title}</span>
 							<span className="small muted">{p.text}</span>
