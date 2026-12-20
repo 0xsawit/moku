@@ -191,7 +191,7 @@ export const BidActions = ({
 						value: l.priceOk ? `${formatPrice(unitPrice)} USDC / tTBILL` : "—",
 					},
 					{ label: "You receive", value: `${formatToken(receive)} tTBILL` },
-					{ label: "Value at oracle", value: `${formatToken(worth)} USDC` },
+					{ label: "Value received", value: `${formatToken(worth)} USDC` },
 					{
 						label: "Est. profit",
 						value: amount

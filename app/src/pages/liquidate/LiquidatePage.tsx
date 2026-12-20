@@ -167,7 +167,7 @@ const LiveAuction = ({
 							Price per tTBILL · Dutch auction
 						</span>
 						<span className="mono small">
-							oracle {formatPrice(l.fairPrice)} → floor {formatPrice(floor)}
+							start {formatPrice(l.fairPrice)} → floor {formatPrice(floor)}
 						</span>
 					</div>
 					<AuctionChart
