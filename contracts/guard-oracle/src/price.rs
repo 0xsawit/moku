@@ -182,6 +182,7 @@ fn closed_nav(
             if r.price.is_some() {
                 r.status = match err {
                     OracleError::NavDeviant => SourceStatus::Deviant,
+                    OracleError::QuorumNotMet => SourceStatus::Ignored,
                     _ => SourceStatus::Stale,
                 };
                 readings.set(i, r);
@@ -219,9 +220,7 @@ fn validate_nav(
     if nav_stale(now, r.timestamp) {
         return Err(OracleError::NavStale);
     }
-    if !nav_agrees_with_peers(price, cfg, readings, now) {
-        return Err(OracleError::NavDeviant);
-    }
+    check_peers(price, cfg, readings, now)?;
     Ok(PriceData {
         price,
         timestamp: r.timestamp,
@@ -230,12 +229,16 @@ fn validate_nav(
 
 /// NAV pricing alone (closed market, redemptions) must agree within
 /// `max_deviation_bps` with at least half of non-NAV peers reported within 96 h.
-fn nav_agrees_with_peers(
+/// An asset that has peers needs at least one recent report.
+fn check_peers(
     nav: i128,
     cfg: &AssetCfg,
     readings: &Vec<SourceReading>,
     now: u64,
-) -> bool {
+) -> Result<(), OracleError> {
+    if cfg.sources.iter().all(|s| s.is_nav()) {
+        return Ok(());
+    }
     let mut peers = 0u32;
     let mut agreeing = 0u32;
     for (src, r) in cfg.sources.iter().zip(readings.iter()) {
@@ -251,7 +254,13 @@ fn nav_agrees_with_peers(
             agreeing += 1;
         }
     }
-    peers == 0 || agreeing >= peers.div_ceil(2)
+    if peers == 0 {
+        return Err(OracleError::QuorumNotMet);
+    }
+    if agreeing < peers.div_ceil(2) {
+        return Err(OracleError::NavDeviant);
+    }
+    Ok(())
 }
 
 fn nav_stale(now: u64, timestamp: u64) -> bool {

@@ -532,6 +532,32 @@ fn closed_nav_survives_one_absurd_or_ancient_peer() {
 }
 
 #[test]
+fn nav_is_refused_when_every_publisher_is_silent() {
+    let t = setup();
+    publish_tbill(&t, ONE, ONE, ONE, MON_OPEN - HOUR);
+    t.env
+        .ledger()
+        .with_mut(|l| l.timestamp = MON_OPEN + 5 * 24 * HOUR);
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    let now = t.env.ledger().timestamp();
+    t.oracle.publish(&t.issuer, &t.tbill, &1, &(ONE / 2), &now);
+
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
+    assert_eq!(
+        t.oracle.try_nav(&t.tbill),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
+    let d = t.oracle.price_detail(&t.tbill);
+    assert_eq!(status_of(&d, 1), SourceStatus::Ignored);
+
+    t.oracle.publish(&t.pub_a, &t.tbill, &2, &(ONE / 2), &now);
+    assert_eq!(t.oracle.nav(&t.tbill).price, ONE / 2);
+}
+
+#[test]
 fn closed_market_nav_older_than_96h_is_refused() {
     let t = setup();
     t.env.ledger().with_mut(|l| l.timestamp = SAT - 97 * HOUR);
