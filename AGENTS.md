@@ -1,0 +1,42 @@
+# AGENTS.md
+
+How to run and check Moku (issuer-aware RWA credit on Stellar testnet). Details are in `README.md`.
+
+## Setup
+
+- Rust (version pinned in `rust-toolchain.toml`) with the `wasm32v1-none` target
+- Stellar CLI 30.x, Node 22.12+, npm (not pnpm: it breaks Scaffold's client generation)
+
+## One command demo
+
+```bash
+npm install
+npm run demo        # three scenarios on testnet, ~7 min; `npm run demo -- a|b|c` for one
+```
+
+On a machine without the `moku-*` keys it first runs `npm run testnet:deploy` (about 4 minutes)
+and writes `deployments/testnet.json`. Every transaction is printed with a stellar.expert link.
+
+## Checks (same as CI)
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+stellar contract build
+bash scripts/ci/gen-clients.sh && npm ci && npm run lint --workspace app && npm run build --workspace app
+```
+
+## Frontend
+
+```bash
+STELLAR_NETWORK=testnet stellar scaffold build
+cd app && npx vite     # http://localhost:5173, add ?watch=G... to view an account read-only
+```
+
+## Operational notes
+
+- The tTBILL price needs a fresh NAV at least every 26 h while the US market is open:
+  `npm run testnet:prices` (needs the `moku-issuer`, `moku-pub-a`, `moku-pub-b` keys).
+- tUSDC and tTBILL, the issuer and the NAV publishers are mocks; the Reflector, RedStone and Chainlink USDC feeds are real.
+- Contract IDs: `deployments/testnet.json` (also in README and `scaffold.yml`; keep the three in sync after a redeploy).
