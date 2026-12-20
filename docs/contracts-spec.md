@@ -783,7 +783,7 @@ Rows without **Decided** are defaults; change them in review if needed.
 | 7 | Redemption: all collateral or only unfilled part | All collateral (simpler); surplus returned to borrower |
 | 8 | Redemption shortfall | **Decided:** drawn from issuer bond |
 | 9 | Issuer never settles | **Decided:** `force_settle` from bond after deadline |
-| 10 | Issuer changing risk params with open loans | **Decided:** issuer may only lower LTV / threshold; raising needs admin |
+| 10 | Issuer changing risk params with open loans | **Decided:** issuer may only move parameters in the safer direction (lower LTV, threshold, bonus, redemption fee, settle deadline, auction window, borrow cap; raise min_bond and close factor); the other way needs admin, see section 3 (registry) and section 8 |
 | 11 | Bond minimum | 50,000 (demo 5,000), still marked "proposed" in the PRD |
 | 12 | Shared types crate | New `contracts/moku-types` lib crate (not a contract) |
 
