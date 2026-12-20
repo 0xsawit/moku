@@ -10,9 +10,9 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 | --- | --- |
 | `contracts/moku-types` | Shared units, fixed-point math, SEP-40 types and cross-contract interfaces (library, not deployed) |
 | `contracts/guard-oracle` | USDC/USD median of Reflector + RedStone + Chainlink; tTBILL from issuer NAV + 2 publishers; staleness, deviation, quorum and market-hours guards; SEP-40 read surface |
-| `contracts/issuer-registry` | Issuer bond (tUSDC; only the admin-wired market and redemption queue can draw it, and only into the market; the issuer cannot withdraw it while inactive or while the queue has pending claims, and the admin cannot re-wire the market or queue while claims are pending), liquidator allowlist, risk params (the issuer can only move LTV, threshold, bonus, redemption fee, settle deadline, auction window, borrow cap, close factor and bond minimum in the safer direction) |
-| `contracts/credit-market` | Supply tUSDC for mkUSDC shares, lock tTBILL, borrow / repay, kinked interest, per-position freeze, Dutch auction for allowlisted liquidators, redemption fallback, clawback `reconcile` |
-| `contracts/redemption-queue` | Unsold collateral waits here until the issuer buys it back at NAV minus a fee; after the deadline anyone can make the issuer bond pay (`force_settle`) |
+| `contracts/issuer-registry` | Issuer bond (tUSDC; only the admin-wired market and redemption queue can draw it, and only into the market; the issuer cannot withdraw it while inactive, while the queue has pending claims or while a clawback is unreconciled, and the admin cannot re-wire the market or queue while claims are pending, nor replace a market that has open loans), issuer key rotation by the admin, liquidator allowlist, risk params (the issuer can only move LTV, threshold, bonus, redemption fee, settle deadline, auction window, borrow cap, close factor and bond minimum in the safer direction) |
+| `contracts/credit-market` | Supply tUSDC for mkUSDC shares, lock tTBILL, borrow / repay, kinked interest, per-position freeze, Dutch auction for allowlisted liquidators, redemption fallback, clawback `reconcile` (by anyone after a deadline: `force_reconcile`) |
+| `contracts/redemption-queue` | Unsold collateral waits here until the issuer buys it back at NAV minus a fee; after the deadline anyone can make the issuer bond pay for as much of it as the bond covers (`force_settle`) |
 | `scripts/testnet/` | Deploy + seed testnet, refresh prices, run the first borrow |
 | `scripts/demo/` | `npm run demo`: the three demo scenarios on testnet |
 | `deployments/` | Testnet contract IDs (`testnet.json`). Tx hashes of each deploy/demo run go to `testnet-txs.log` on the machine that ran it (gitignored) and are printed by `npm run demo` |
@@ -40,6 +40,13 @@ are also logged locally in `deployments/testnet-txs.log`):
 | redemption-queue | [`CAD5LWJ2XIZS6QDEBXO5M7AHL22PP7GVUPFSLQHIHT32P5ICPOYJHV4P`](https://stellar.expert/explorer/testnet/contract/CAD5LWJ2XIZS6QDEBXO5M7AHL22PP7GVUPFSLQHIHT32P5ICPOYJHV4P) |
 | tTBILL SAC (auth required, revocable, clawback) | [`CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK`](https://stellar.expert/explorer/testnet/contract/CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK) |
 | tUSDC SAC (**mock**, self-minted) | [`CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS`](https://stellar.expert/explorer/testnet/contract/CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS) |
+
+**These contracts are older than this repo.** They were built from commit
+[`cd8ed48`](https://github.com/0xsawit/moku/commit/cd8ed48) (2026-12-16). The fixes made since
+then (v0.7 to v0.10 in [`docs/contracts-spec.md`](docs/contracts-spec.md), section 8) are in
+`contracts/` but not live until the next `npm run testnet:deploy`, so this README describes
+checks the live contracts don't have yet. The app has to match the contracts it talks to: built
+from this commit, it needs that redeploy first.
 
 First end-to-end borrow (2026-12-15, on the previous deployment from [PR 4](https://github.com/0xsawit/moku/pull/4)): alice locked
 1,000 tTBILL and borrowed 650 tUSDC
@@ -136,20 +143,31 @@ The demo resets its borrowers first and leaves the market ready for the next run
 ## Known limitations
 
 - **Clawback attribution is freeze-first.** All collateral sits in one market balance, so
-  the issuer calls `reconcile` on the frozen borrower whose tTBILL it took (only the issuer
-  may). A clawback without a freeze waits until the issuer freezes someone. The bond repays
-  the part of the debt the taken collateral backed (`debt * taken / collateral`); the rest
-  stays with the remaining collateral.
+  the issuer calls `reconcile` on the frozen borrower whose tTBILL it took. Until then no
+  collateral leaves the market, nobody is unfrozen and the issuer can't withdraw bond. Anyone
+  can start a deadline with `report_clawback`; after `settle_deadline_secs` anyone can call
+  `force_reconcile` on a borrower the issuer froze before the report. A clawback without any
+  freeze still waits for the issuer, and blocks withdrawals and auctions meanwhile. The bond
+  repays the part of the debt the taken collateral backed (`debt * taken / collateral`); the
+  rest stays with the remaining collateral.
 - **The bond is finite.** It covers clawbacks and redemption shortfalls up to its size
   (5,000 tUSDC on testnet, against a 10,000 tUSDC borrow cap); beyond that suppliers
-  absorb the bad debt. If the bond is empty, `force_settle` still redeems the collateral
-  and pays nothing. Debt an auction leaves with no collateral behind (a price gap) is
-  written off as bad debt, not paid from the bond; protocol reserves absorb it first, then suppliers.
-- **The issuer is trusted for some things.** It publishes the NAV, which alone prices
-  tTBILL while the market is closed (or force-closed) and for redemptions, but only if it
-  agrees within `max_deviation_bps` (2%) with at least half of the independent publishers
-  that reported in the last 96 h; only the Moku
-  admin can replace those publishers. The issuer may only move risk parameters in the
+  absorb the bad debt. `force_settle` redeems only the collateral the bond pays for, and pays
+  the debt of every pending claim before any borrower's surplus. The rest of the claim stays
+  open until the issuer settles it or tops up the bond; that debt still counts in the share
+  price, so suppliers who leave early don't share a loss if the issuer never pays. Debt an
+  auction leaves with no collateral behind (a price gap) is written off as bad debt, not paid
+  from the bond; protocol reserves absorb it first, then suppliers.
+- **Auctions need a keeper during an outage.** While nobody can bid (no safe price, market
+  frozen, unreconciled clawback), anyone can stop the clock with `pause_auction` and later
+  restart the full window with `resume_auction`. If nobody pauses, the window runs out.
+- **The issuer is trusted for some things.** Above all, that every tTBILL is backed: it can
+  issue tTBILL to itself, deposit it and borrow up to the borrow cap (10,000 tUSDC on testnet),
+  and the bond (5,000 tUSDC) covers only part of that. It also publishes the NAV, which alone
+  prices tTBILL while the market is closed (or force-closed) and for redemptions, but only if
+  at least one independent publisher reported in the last 96 h and the NAV agrees within
+  `max_deviation_bps` (2%) with at least half of those that did; only the Moku admin can
+  replace those publishers. The issuer may only move risk parameters in the
   safer direction (see the Layout table; the auction window is 60 s to 1 day); the other
   way needs the Moku admin. Liquidations and bids only happen while the health factor is below 1.
 
