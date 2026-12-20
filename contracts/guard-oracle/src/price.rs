@@ -16,8 +16,16 @@ use crate::sources;
 use crate::storage;
 use crate::types::{AssetCfg, Quote, SourceReading, SourceStatus};
 
+#[derive(Clone)]
+pub struct Price {
+    pub safe: i128,
+    /// `safe` before the closed-market haircut.
+    pub fair: i128,
+    pub timestamp: u64,
+}
+
 pub struct Evaluation {
-    pub result: Result<PriceData, OracleError>,
+    pub result: Result<Price, OracleError>,
     pub readings: Vec<SourceReading>,
     pub market_open: bool,
     pub used: u32,
@@ -43,19 +51,22 @@ pub fn evaluate(e: &Env, asset: &Asset) -> Evaluation {
             None => Err(OracleError::AssetNotSupported),
         };
         eval.result = quote_price.and_then(|q| {
-            let quoted = price
-                .price
-                .checked_mul(PRICE_SCALE)
-                .map(|prod| prod / q.price)
-                .filter(|&p| p > 0)
-                .ok_or(OracleError::InvalidPrice)?;
-            Ok(PriceData {
-                price: quoted,
+            Ok(Price {
+                safe: in_quote(price.safe, q.safe)?,
+                fair: in_quote(price.fair, q.fair)?,
                 timestamp: price.timestamp.min(q.timestamp),
             })
         });
     }
     eval
+}
+
+fn in_quote(price: i128, quote: i128) -> Result<i128, OracleError> {
+    price
+        .checked_mul(PRICE_SCALE)
+        .map(|prod| prod / quote)
+        .filter(|&p| p > 0)
+        .ok_or(OracleError::InvalidPrice)
 }
 
 /// USD price from this asset's own sources.
@@ -88,7 +99,7 @@ fn read_all(e: &Env, asset: &Asset, cfg: &AssetCfg, now: u64) -> Vec<SourceReadi
 fn aggregate_open(
     cfg: &AssetCfg,
     readings: &mut Vec<SourceReading>,
-) -> (Result<PriceData, OracleError>, u32) {
+) -> (Result<Price, OracleError>, u32) {
     let mut buf = [0i128; MAX_SOURCES as usize];
     let mut n = 0;
     for r in readings.iter() {
@@ -127,8 +138,9 @@ fn aggregate_open(
     }
     let price = median(&mut kept[..k]);
     (
-        Ok(PriceData {
-            price,
+        Ok(Price {
+            safe: price,
+            fair: price,
             timestamp: oldest,
         }),
         used,
@@ -140,7 +152,7 @@ fn closed_nav(
     cfg: &AssetCfg,
     readings: &mut Vec<SourceReading>,
     now: u64,
-) -> (Result<PriceData, OracleError>, u32) {
+) -> (Result<Price, OracleError>, u32) {
     let mut nav_idx = None;
     for (i, src) in cfg.sources.iter().enumerate() {
         let i = i as u32;
@@ -171,8 +183,9 @@ fn closed_nav(
             r.status = SourceStatus::Used;
             readings.set(i, r);
             (
-                Ok(PriceData {
-                    price,
+                Ok(Price {
+                    safe: price,
+                    fair: nav.price,
                     timestamp: nav.timestamp,
                 }),
                 1,

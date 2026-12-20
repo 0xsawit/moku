@@ -4,7 +4,7 @@
 //! locked (the SAC refuses to send it), so collateral moves stop with
 //! `MarketFrozen`. Repay is never blocked.
 
-use moku_types::{Asset, IssuerInfo, OracleClient, RegistryClient, RiskParams};
+use moku_types::{Asset, IssuerInfo, LiquidationPrice, OracleClient, RegistryClient, RiskParams};
 use soroban_sdk::{
     Address, Env,
     token::{StellarAssetClient, TokenClient},
@@ -97,6 +97,15 @@ pub fn price(e: &Env, cfg: &Config) -> Result<i128, MarketError> {
     match OracleClient::new(e, &cfg.oracle).try_safe_price(&Asset::Stellar(cfg.collateral.clone()))
     {
         Ok(Ok(p)) if p.price > 0 => Ok(p.price),
+        _ => Err(MarketError::OracleUnavailable),
+    }
+}
+
+pub fn liquidation_price(e: &Env, cfg: &Config) -> Result<LiquidationPrice, MarketError> {
+    match OracleClient::new(e, &cfg.oracle)
+        .try_liquidation_price(&Asset::Stellar(cfg.collateral.clone()))
+    {
+        Ok(Ok(p)) if p.safe > 0 && p.fair > 0 => Ok(p),
         _ => Err(MarketError::OracleUnavailable),
     }
 }

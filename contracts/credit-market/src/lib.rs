@@ -548,19 +548,19 @@ impl CreditMarket {
 
         let debt = health::debt(&pos, &s);
         let params = registry.risk_params(&cfg.collateral);
-        let price = guards::price(e, &cfg)?;
-        if health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt) {
+        let price = guards::liquidation_price(e, &cfg)?;
+        if health::is_healthy(pos.collateral, price.safe, params.liq_threshold_bps, debt) {
             return Err(MarketError::PositionHealthy);
         }
         let bonus = health::bonus_bps(params.max_bonus_bps, a.start, a.end, e.ledger().timestamp());
 
         let requested = repay;
         let mut repay = repay.min(debt);
-        let mut out = health::collateral_for_repay(repay, bonus, price);
+        let mut out = health::collateral_for_repay(repay, bonus, price.fair);
         if out > pos.collateral {
             // not enough collateral for repay + bonus: take all, pay less
             out = pos.collateral;
-            repay = health::repay_for_collateral(out, bonus, price).min(repay);
+            repay = health::repay_for_collateral(out, bonus, price.fair).min(repay);
         }
         if repay <= 0 || out <= 0 {
             return Err(MarketError::InvalidAmount);
@@ -592,7 +592,12 @@ impl CreditMarket {
         a.repaid += repay;
         let closed = pos.collateral == 0
             || a.repaid >= a.max_repay
-            || health::is_healthy(pos.collateral, price, params.liq_threshold_bps, debt_after);
+            || health::is_healthy(
+                pos.collateral,
+                price.safe,
+                params.liq_threshold_bps,
+                debt_after,
+            );
         if closed {
             pos.status = PositionStatus::Active;
             storage::remove_auction(e, &borrower);

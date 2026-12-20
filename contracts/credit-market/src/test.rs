@@ -7,7 +7,7 @@ extern crate std;
 use super::*;
 use guard_oracle::{
     GuardOracle, GuardOracleClient,
-    types::{AssetCfg, Hours, PushSource, Quote, SourceCfg, SourceKind},
+    types::{AssetCfg, Hours, MarketHours, PushSource, Quote, SourceCfg, SourceKind},
 };
 use issuer_registry::{IssuerRegistry, IssuerRegistryClient};
 use moku_types::{Asset, RiskParams};
@@ -741,6 +741,31 @@ fn bid_refuses_after_the_price_recovers() {
         t.market.try_bid(&t.liq, &t.borrower, &a.max_repay),
         err(MarketError::PositionHealthy)
     );
+}
+
+#[test]
+fn bid_while_closed_pays_out_at_the_nav_without_the_haircut() {
+    let t = setup();
+    let asset = Asset::Stellar(t.tbill.address.clone());
+    let mut cfg = t.oracle.asset_cfg(&asset);
+    cfg.hours = Hours::Window(MarketHours {
+        open_secs_utc: 0,
+        close_secs_utc: 86_400,
+        weekdays_mask: 0x7f,
+        force_closed: false,
+    });
+    t.oracle.set_asset(&asset, &cfg, &t.issuer);
+    let nav = 885 * ONE / 1_000;
+    open_and_drop(&t, 700 * UNIT, nav); // HF 1.01
+    assert_eq!(
+        t.market.try_start_auction(&t.liq, &t.borrower),
+        err(MarketError::PositionHealthy)
+    );
+
+    t.oracle.set_force_closed(&asset, &true); // the 2% haircut puts HF at 0.99
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    let out = t.market.bid(&t.liq, &t.borrower, &a.max_repay);
+    assert_eq!(out, health::collateral_for_repay(a.max_repay, 0, nav));
 }
 
 #[test]

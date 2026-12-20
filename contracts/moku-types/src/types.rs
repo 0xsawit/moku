@@ -20,6 +20,16 @@ pub struct PriceData {
     pub timestamp: u64,
 }
 
+/// Prices of one liquidation, from the same reading (14 decimals).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiquidationPrice {
+    /// `safe_price`, with the closed-market haircut; for health checks.
+    pub safe: i128,
+    /// Without the haircut; for the collateral a liquidator gets.
+    pub fair: i128,
+}
+
 /// Per-asset risk parameters stored in issuer-registry and read live by credit-market.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

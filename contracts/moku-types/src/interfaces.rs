@@ -1,6 +1,6 @@
 use soroban_sdk::{Address, Env, Vec, contractclient, contracterror};
 
-use crate::types::{Asset, IssuerInfo, PriceData, RiskParams};
+use crate::types::{Asset, IssuerInfo, LiquidationPrice, PriceData, RiskParams};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -21,6 +21,7 @@ pub enum OracleError {
 #[contractclient(name = "OracleClient")]
 pub trait OracleInterface {
     fn safe_price(env: Env, asset: Asset) -> Result<PriceData, OracleError>;
+    fn liquidation_price(env: Env, asset: Asset) -> Result<LiquidationPrice, OracleError>;
     fn nav(env: Env, asset: Asset) -> Result<PriceData, OracleError>;
     fn is_market_open(env: Env, asset: Asset) -> bool;
 }

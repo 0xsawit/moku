@@ -481,6 +481,8 @@ fn closed_market_uses_nav_with_haircut() {
     assert!(!t.oracle.is_market_open(&t.tbill));
     let p = t.oracle.safe_price(&t.tbill);
     assert_eq!(p.price, 98 * ONE / 100); // NAV 1.00 - 2% haircut
+    let lp = t.oracle.liquidation_price(&t.tbill);
+    assert_eq!((lp.safe, lp.fair), (98 * ONE / 100, ONE));
     let d = t.oracle.price_detail(&t.tbill);
     assert_eq!(d.used, 1);
     assert!(!d.market_open);
