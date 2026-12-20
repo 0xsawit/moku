@@ -262,8 +262,9 @@ const BondForm = ({ d }: { d: IssuerDesk }) => {
 				</button>
 			</div>
 			<p className="footnote">
-				Withdrawals can't take the bond below the minimum. Below it, new
-				deposits and borrows stop.
+				Withdrawals can't take the bond below the minimum, and are refused while
+				you are inactive or the redemption queue has pending claims. Below the
+				minimum, new deposits and borrows stop.
 			</p>
 		</>
 	)

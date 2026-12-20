@@ -228,8 +228,8 @@ fn price(e, asset: Asset, timestamp: u64) -> Option<PriceData>;  // None (no his
    `Stale` (`now - ts > source.max_age_secs`).
 3. If market **closed** (`hours` set and outside window, or `force_closed`):
    take the latest NAV reading, require age <= 96 h (closed NAV max age, decided),
-   and (v0.7) within `max_deviation_bps` of the median of the other sources' latest
-   readings, fresh or stale (`NavDeviant` otherwise; skipped when none has reported);
+   and (v0.8) within `max_deviation_bps` of at least half of the non-NAV peers that
+   reported within the last 96 h (`NavDeviant` otherwise; skipped when none has);
    return `nav * (10_000 - closed_haircut_bps) / 10_000`. No quorum needed.
 4. If open: median of fresh readings; drop readings with
    `|p - median| * 10_000 / median > max_deviation_bps` (`Deviant`); recompute median
@@ -301,7 +301,7 @@ Keyed by **collateral asset**, so one registry can serve many issuers later.
 fn __constructor(e, owner: Address, bond_token: Address);
 
 // --- admin ---
-fn set_market(e, asset: Address, market: Address);          // only_owner
+fn set_market(e, asset: Address, market: Address);          // only_owner; QueuePending when replacing a market while the queue has pending claims (v0.8)
 fn set_redemption_queue(e, asset: Address, queue: Address) -> Result<(), RegistryError>; // only_owner (v0.6), also before registration; QueuePending while the old queue has pending claims (v0.7)
 fn set_active(e, asset: Address, active: bool);             // only_owner (kill switch)
 
@@ -314,7 +314,7 @@ fn register_issuer(e, issuer: Address, asset: Address, name: String,
 //   redemption_queue must be the admin-wired queue (QueueNotApproved, v0.6)
 //   transfers `bond` tUSDC issuer -> registry; bond >= params.min_bond
 fn post_bond(e, asset: Address, amount: i128);              // top up; issuer only (default)
-fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond
+fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond; IssuerInactive when inactive, QueuePending while the queue has pending claims (v0.9)
 fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges; one-way rules below
 fn admin_set_risk_params(e, asset: Address, params: RiskParams); // only_owner; may raise LTV/threshold
 fn set_liquidator(e, asset: Address, who: Address, allowed: bool); // issuer
@@ -414,6 +414,7 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
     pub cash: i128,                // tUSDC held for lending
     pub reserves: i128,
     pub booked_collateral: i128,   // sum of Position.collateral
+    pub in_redemption: i128,       // debt frozen while its claim waits in the queue (counts in total_assets, utilization and borrow_cap)
     pub last_accrual: u64,
 }
 
@@ -514,7 +515,7 @@ fn auction(e, borrower: Address) -> Option<Auction>;
 2. **Circuit breaker**: a borrower counts as frozen when `position.frozen == true`
    (issuer flag inside the market, see `set_position_frozen`) **or**
    `collateral_sac.authorized(borrower) == false` (SAC freeze of the borrower's own
-   account). Frozen borrowers can't borrow, withdraw, or be auctioned (`AccountFrozen`).
+   account). Frozen borrowers can't borrow or withdraw (`AccountFrozen`). Auctions (`start_auction`, `bid`, `expire_auction`) check only `position.frozen` and the market's own authorization, not the borrower's SAC authorization (v0.8: a borrower could otherwise remove their trustline and block liquidation).
    `collateral_sac.authorized(market) == false` means the issuer froze the whole market
    at SAC level, which locks **all** tTBILL inside (the market can't send it), so every
    collateral-moving call reverts `MarketFrozen`. This is an emergency switch only; the

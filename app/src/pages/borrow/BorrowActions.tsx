@@ -110,7 +110,9 @@ const planFor = (
 			const limitLeft = b.view?.available ?? 0n
 			const pool = b.market?.available ?? 0n
 			const capLeft = b.params
-				? b.params.borrow_cap - (b.market?.totalDebt ?? 0n)
+				? b.params.borrow_cap -
+					(b.market?.totalDebt ?? 0n) -
+					(b.market?.state.in_redemption ?? 0n)
 				: 0n
 			const max = lessMargin(
 				minBig(minBig(limitLeft, pool), capLeft > 0n ? capLeft : 0n),
