@@ -124,6 +124,12 @@ pub struct RedemptionSettled {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClawbackReported {
+    pub shortfall: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClawbackDetected {
     #[topic]
     pub borrower: Address,

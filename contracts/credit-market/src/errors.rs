@@ -36,4 +36,6 @@ pub enum MarketError {
     ClaimIdTaken = 25,
     /// A clawback is not reconciled yet, so no collateral may leave.
     ClawbackPending = 26,
+    /// `force_reconcile` before the issuer's deadline.
+    DeadlineNotReached = 27,
 }

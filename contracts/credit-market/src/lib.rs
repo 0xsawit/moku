@@ -37,9 +37,9 @@ use stellar_tokens::fungible::{
 };
 
 use crate::events::{
-    Accrued, AuctionClosed, AuctionStarted, BadDebt, Bid, Borrow, ClawbackDetected, CollateralIn,
-    CollateralOut, PositionFrozen, RedemptionSettled, Repay, SentToRedemption, Supply,
-    SurplusClaimed, WithdrawSupply,
+    Accrued, AuctionClosed, AuctionStarted, BadDebt, Bid, Borrow, ClawbackDetected,
+    ClawbackReported, CollateralIn, CollateralOut, PositionFrozen, RedemptionSettled, Repay,
+    SentToRedemption, Supply, SurplusClaimed, WithdrawSupply,
 };
 use crate::types::{
     Account, Auction, Config, MarketState, Position, PositionStatus, RateModel, Redemption,
@@ -395,88 +395,67 @@ impl CreditMarket {
 
     /// Issuer freezes or unfreezes one borrower's position (e.g. a sanctions
     /// hit). A frozen position can't borrow, withdraw or be auctioned, but can
-    /// always repay.
-    pub fn set_position_frozen(e: &Env, borrower: Address, frozen: bool) {
+    /// always repay. No unfreeze while a clawback waits for `reconcile`.
+    pub fn set_position_frozen(
+        e: &Env,
+        borrower: Address,
+        frozen: bool,
+    ) -> Result<(), MarketError> {
         storage::bump_instance(e);
         let cfg = storage::config(e);
         guards::issuer_info(e, &cfg).issuer.require_auth();
         let mut pos = storage::position(e, &borrower);
+        if !frozen {
+            guards::no_shortfall(e, &cfg, &storage::state(e))?;
+            pos.frozen_at = 0;
+        } else if !pos.frozen {
+            pos.frozen_at = e.ledger().timestamp();
+        }
         pos.frozen = frozen;
         storage::set_position(e, &borrower, &pos);
         PositionFrozen { borrower, frozen }.publish(e);
+        Ok(())
+    }
+
+    /// Anyone may report that the issuer clawed back collateral; this starts the
+    /// `force_reconcile` deadline. Returns the unreconciled tTBILL.
+    pub fn report_clawback(e: &Env) -> i128 {
+        storage::bump_instance(e);
+        let shortfall = Self::clawback_shortfall(e);
+        if shortfall == 0 {
+            storage::clear_shortfall_since(e);
+        } else if storage::shortfall_since(e).is_none() {
+            storage::set_shortfall_since(e, e.ledger().timestamp());
+            ClawbackReported { shortfall }.publish(e);
+        }
+        shortfall
     }
 
     /// Reconciles an issuer SAC clawback against a frozen `borrower` and covers proportional debt from the issuer bond.
     pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
-        let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
         guards::issuer_info(e, &cfg).issuer.require_auth();
-        let mut pos = storage::position(e, &borrower);
+        let pos = storage::position(e, &borrower);
         if !guards::is_frozen(e, &cfg, &borrower, &pos) {
             return Err(MarketError::BorrowerNotFrozen);
         }
-        if !matches!(
-            pos.status,
-            PositionStatus::Active | PositionStatus::InAuction
-        ) {
-            return Err(MarketError::WrongStatus);
-        }
+        Self::book_clawback(e, &cfg, borrower, pos)
+    }
 
-        let taken = guards::shortfall(e, &cfg, &s).min(pos.collateral);
-        if taken <= 0 {
-            return Err(MarketError::NoShortfall);
+    /// `reconcile` by anyone, once `settle_deadline_secs` passed since
+    /// `report_clawback`. Only for a position the issuer froze before the report.
+    pub fn force_reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
+        let cfg = storage::config(e);
+        let since = storage::shortfall_since(e).ok_or(MarketError::NoShortfall)?;
+        let deadline = since + guards::risk_params(e, &cfg).settle_deadline_secs;
+        if e.ledger().timestamp() < deadline {
+            return Err(MarketError::DeadlineNotReached);
         }
-        let cancelled_auction = if pos.status == PositionStatus::InAuction {
-            let a = storage::auction(e, &borrower);
-            storage::remove_auction(e, &borrower);
-            a
-        } else {
-            None
-        };
-
-        // The issuer took the collateral, so its bond repays the debt that
-        // collateral backed: its share of the debt shares, rounded down
-        // (against the borrower), or all of them when nothing is left.
-        let debt = health::debt(&pos, &s);
-        let cleared = if taken == pos.collateral {
-            pos.debt_shares
-        } else {
-            mul_div_floor(pos.debt_shares, taken, pos.collateral)
-        };
-        pos.collateral -= taken;
-        s.booked_collateral -= taken;
-        pos.debt_shares -= cleared;
-        s.total_debt_shares -= cleared;
-        let repaid = debt - health::debt(&pos, &s);
-        let covered = if repaid > 0 {
-            Self::cover_from_bond(e, &cfg, &borrower, repaid, &mut s)
-        } else {
-            0
-        };
-        s.cash += covered;
-
-        pos.status = if pos.collateral == 0 {
-            PositionStatus::Closed
-        } else {
-            PositionStatus::Active
-        };
-        storage::set_position(e, &borrower, &pos);
-        storage::set_state(e, &s);
-
-        if let Some(a) = cancelled_auction {
-            AuctionClosed {
-                borrower: borrower.clone(),
-                repaid_total: a.repaid,
-            }
-            .publish(e);
+        let pos = storage::position(e, &borrower);
+        if !pos.frozen || pos.frozen_at > since {
+            return Err(MarketError::BorrowerNotFrozen);
         }
-        ClawbackDetected {
-            borrower,
-            taken,
-            debt_covered_by_bond: covered,
-        }
-        .publish(e);
-        Ok(taken)
+        Self::book_clawback(e, &cfg, borrower, pos)
     }
 
     /// Starts a Dutch auction for an unhealthy position (HF < 1).
@@ -958,6 +937,81 @@ impl CreditMarket {
         } else {
             health::debt(pos, s)
         }
+    }
+
+    fn book_clawback(
+        e: &Env,
+        cfg: &Config,
+        borrower: Address,
+        mut pos: Position,
+    ) -> Result<i128, MarketError> {
+        let mut s = Self::accrue_now(e);
+        if !matches!(
+            pos.status,
+            PositionStatus::Active | PositionStatus::InAuction
+        ) {
+            return Err(MarketError::WrongStatus);
+        }
+
+        let shortfall = guards::shortfall(e, cfg, &s);
+        let taken = shortfall.min(pos.collateral);
+        if taken <= 0 {
+            return Err(MarketError::NoShortfall);
+        }
+        let cancelled_auction = if pos.status == PositionStatus::InAuction {
+            let a = storage::auction(e, &borrower);
+            storage::remove_auction(e, &borrower);
+            a
+        } else {
+            None
+        };
+
+        // The issuer took the collateral, so its bond repays the debt that
+        // collateral backed: its share of the debt shares, rounded down
+        // (against the borrower), or all of them when nothing is left.
+        let debt = health::debt(&pos, &s);
+        let cleared = if taken == pos.collateral {
+            pos.debt_shares
+        } else {
+            mul_div_floor(pos.debt_shares, taken, pos.collateral)
+        };
+        pos.collateral -= taken;
+        s.booked_collateral -= taken;
+        pos.debt_shares -= cleared;
+        s.total_debt_shares -= cleared;
+        let repaid = debt - health::debt(&pos, &s);
+        let covered = if repaid > 0 {
+            Self::cover_from_bond(e, cfg, &borrower, repaid, &mut s)
+        } else {
+            0
+        };
+        s.cash += covered;
+
+        pos.status = if pos.collateral == 0 {
+            PositionStatus::Closed
+        } else {
+            PositionStatus::Active
+        };
+        storage::set_position(e, &borrower, &pos);
+        storage::set_state(e, &s);
+        if taken == shortfall {
+            storage::clear_shortfall_since(e);
+        }
+
+        if let Some(a) = cancelled_auction {
+            AuctionClosed {
+                borrower: borrower.clone(),
+                repaid_total: a.repaid,
+            }
+            .publish(e);
+        }
+        ClawbackDetected {
+            borrower,
+            taken,
+            debt_covered_by_bond: covered,
+        }
+        .publish(e);
+        Ok(taken)
     }
 
     fn cover_from_bond(

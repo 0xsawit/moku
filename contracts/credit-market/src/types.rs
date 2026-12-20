@@ -17,6 +17,8 @@ pub struct Position {
     pub debt_shares: i128,
     pub status: PositionStatus,
     pub frozen: bool,
+    /// When the issuer set `frozen`; 0 while not frozen.
+    pub frozen_at: u64,
     pub claim_id: u64,
 }
 
@@ -27,6 +29,7 @@ impl Position {
             debt_shares: 0,
             status: PositionStatus::Active,
             frozen: false,
+            frozen_at: 0,
             claim_id: 0,
         }
     }

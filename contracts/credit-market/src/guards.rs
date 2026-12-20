@@ -11,6 +11,7 @@ use soroban_sdk::{
 };
 
 use crate::errors::MarketError;
+use crate::storage;
 use crate::types::{Config, MarketState, Position, PositionStatus};
 
 pub fn is_authorized(e: &Env, token: &Address, who: &Address) -> bool {
@@ -60,6 +61,7 @@ pub fn no_shortfall(e: &Env, cfg: &Config, s: &MarketState) -> Result<(), Market
     if shortfall(e, cfg, s) > 0 {
         return Err(MarketError::ClawbackPending);
     }
+    storage::clear_shortfall_since(e);
     Ok(())
 }
 

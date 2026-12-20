@@ -1173,6 +1173,61 @@ fn no_collateral_leaves_while_a_clawback_is_unreconciled() {
 }
 
 #[test]
+fn anyone_reconciles_after_the_deadline_when_the_issuer_does_not() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+    let eve = Address::generate(&t.env);
+    t.tbill.set_authorized(&eve, &true);
+    t.tbill.mint(&eve, &(1_000 * UNIT));
+    t.market.deposit_collateral(&eve, &(1_000 * UNIT));
+
+    t.market.set_position_frozen(&t.borrower, &true);
+    assert_eq!(t.market.report_clawback(), 0);
+    assert_eq!(
+        t.market.try_force_reconcile(&t.borrower),
+        err(MarketError::NoShortfall)
+    );
+
+    advance(&t, 10);
+    t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
+    assert_eq!(t.market.report_clawback(), 1_000 * UNIT);
+    // the issuer can't dodge by unfreezing, freezing again or naming eve later
+    assert_eq!(
+        t.market.try_set_position_frozen(&t.borrower, &false),
+        err(MarketError::ClawbackPending)
+    );
+    advance(&t, 1);
+    t.market.set_position_frozen(&t.borrower, &true);
+    t.market.set_position_frozen(&eve, &true);
+
+    advance(&t, 298);
+    t.market.report_clawback(); // a second report doesn't restart the clock
+    assert_eq!(
+        t.market.try_force_reconcile(&t.borrower),
+        err(MarketError::DeadlineNotReached)
+    );
+    advance(&t, 1);
+    assert_eq!(
+        t.market.try_force_reconcile(&eve),
+        err(MarketError::BorrowerNotFrozen)
+    );
+
+    t.env.set_auths(&[]); // nobody signs
+    let debt = t.market.debt_of(&t.borrower);
+    assert_eq!(t.market.force_reconcile(&t.borrower), 1_000 * UNIT);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(
+        t.registry.bond_balance(&t.tbill.address),
+        5_000 * UNIT - debt
+    );
+    assert_eq!(
+        t.market.try_force_reconcile(&eve),
+        err(MarketError::NoShortfall)
+    );
+}
+
+#[test]
 fn partial_clawback_clears_only_the_debt_it_backed() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
