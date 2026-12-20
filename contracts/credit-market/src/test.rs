@@ -527,6 +527,30 @@ fn bond_below_minimum_blocks_new_risk() {
 }
 
 #[test]
+fn replaced_market_stops_lending() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(500 * UNIT));
+    t.market.borrow(&t.borrower, &(100 * UNIT));
+    let next = Address::generate(&t.env);
+    assert_eq!(
+        t.registry.try_set_market(&t.tbill.address, &next),
+        Err(Ok(moku_types::RegistryError::MarketHasDebt.into()))
+    );
+
+    t.market.repay(&t.borrower, &t.borrower, &(100 * UNIT));
+    t.registry.set_market(&t.tbill.address, &next);
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &UNIT),
+        err(MarketError::BondInsufficient)
+    );
+    assert_eq!(
+        t.market.try_deposit_collateral(&t.borrower, &UNIT),
+        err(MarketError::BondInsufficient)
+    );
+    t.market.withdraw_collateral(&t.borrower, &(500 * UNIT));
+}
+
+#[test]
 fn pause_blocks_supply_and_borrow_only() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));

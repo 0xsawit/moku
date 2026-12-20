@@ -73,9 +73,11 @@ pub fn active(p: &Position) -> Result<(), MarketError> {
     }
 }
 
-/// Issuer registered, active, and bonded above `min_bond`.
+/// Issuer registered, active, and bonded above `min_bond` for this market.
 pub fn bond_ok(e: &Env, cfg: &Config) -> Result<(), MarketError> {
-    if RegistryClient::new(e, &cfg.registry).bond_ok(&cfg.collateral) {
+    if RegistryClient::new(e, &cfg.registry)
+        .bond_covers(&cfg.collateral, &e.current_contract_address())
+    {
         Ok(())
     } else {
         Err(MarketError::BondInsufficient)

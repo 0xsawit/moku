@@ -43,6 +43,7 @@ pub enum RegistryError {
     RecipientNotMarket = 12,
     QueuePending = 13,
     ClawbackPending = 14,
+    MarketHasDebt = 15,
 }
 
 #[contractclient(name = "RegistryClient")]
@@ -50,7 +51,7 @@ pub trait RegistryInterface {
     fn issuer_info(env: Env, asset: Address) -> IssuerInfo;
     fn risk_params(env: Env, asset: Address) -> RiskParams;
     fn is_liquidator(env: Env, asset: Address, who: Address) -> bool;
-    fn bond_ok(env: Env, asset: Address) -> bool;
+    fn bond_covers(env: Env, asset: Address, market: Address) -> bool;
     fn draw_bond(env: Env, caller: Address, asset: Address, amount: i128, to: Address) -> i128;
 }
 
@@ -82,6 +83,7 @@ pub trait QueueInterface {
 #[contractclient(name = "MarketClient")]
 pub trait MarketInterface {
     fn clawback_shortfall(env: Env) -> i128;
+    fn total_debt(env: Env) -> i128;
 }
 
 #[contractclient(name = "MarketCallbackClient")]

@@ -38,6 +38,12 @@ impl MockMarket {
     pub fn clawback_shortfall(e: Env) -> i128 {
         e.storage().instance().get(&symbol_short!("s")).unwrap_or(0)
     }
+    pub fn set_debt(e: Env, amount: i128) {
+        e.storage().instance().set(&symbol_short!("d"), &amount);
+    }
+    pub fn total_debt(e: Env) -> i128 {
+        e.storage().instance().get(&symbol_short!("d")).unwrap_or(0)
+    }
 }
 
 fn demo_params() -> RiskParams {
@@ -534,6 +540,29 @@ fn market_cannot_move_while_queue_has_pending_claims() {
     busy.set_pending(&Vec::new(&s.env));
     s.registry.set_market(&s.tbill, &new_market);
     assert_eq!(s.registry.market(&s.tbill), Some(new_market));
+}
+
+#[test]
+fn market_cannot_move_while_it_has_open_loans() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let old = MockMarketClient::new(&s.env, &s.env.register(MockMarket, ()));
+    let new = Address::generate(&s.env);
+    s.registry.set_market(&s.tbill, &old.address);
+    assert!(s.registry.bond_covers(&s.tbill, &old.address));
+    assert!(!s.registry.bond_covers(&s.tbill, &new));
+
+    old.set_debt(&1);
+    assert_eq!(
+        s.registry.try_set_market(&s.tbill, &new),
+        Err(Ok(RegistryError::MarketHasDebt.into()))
+    );
+    s.registry.set_market(&s.tbill, &old.address); // same market: fine
+
+    old.set_debt(&0);
+    s.registry.set_market(&s.tbill, &new);
+    assert!(!s.registry.bond_covers(&s.tbill, &old.address));
+    assert!(s.registry.bond_covers(&s.tbill, &new));
 }
 
 #[test]

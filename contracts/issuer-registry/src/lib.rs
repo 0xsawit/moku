@@ -39,16 +39,20 @@ impl IssuerRegistry {
     }
 
     /// Sets the credit-market allowed to draw this asset's bond.
-    /// Refused with `QueuePending` while the wired queue has pending claims.
+    /// Refused with `QueuePending` while the wired queue has pending claims, and
+    /// with `MarketHasDebt` while the old market has open loans.
     #[only_owner]
     pub fn set_market(e: &Env, asset: Address, market: Address) {
         storage::bump_instance(e);
         if let Some(old) = storage::market(e, &asset)
             && old != market
-            && let Some(queue) = storage::queue(e, &asset)
-            && Self::has_pending_claims(e, &queue, &asset)
         {
-            panic_with_error!(e, RegistryError::QueuePending);
+            if storage::queue(e, &asset).is_some_and(|q| Self::has_pending_claims(e, &q, &asset)) {
+                panic_with_error!(e, RegistryError::QueuePending);
+            }
+            if matches!(MarketClient::new(e, &old).try_total_debt(), Ok(Ok(debt)) if debt > 0) {
+                panic_with_error!(e, RegistryError::MarketHasDebt);
+            }
         }
         storage::set_market(e, &asset, &market);
         MarketSet { asset, market }.publish(e);
@@ -347,12 +351,17 @@ impl IssuerRegistry {
         storage::queue(e, &asset)
     }
 
-    /// True when the issuer is registered, active and its bond covers
-    /// `min_bond`. credit-market requires this for new collateral and borrows.
+    /// True when the issuer is registered, active and its bond covers `min_bond`.
     pub fn bond_ok(e: &Env, asset: Address) -> bool {
         storage::try_issuer(e, &asset).is_some_and(|info| {
             info.active && storage::bond(e, &asset) >= storage::params(e, &asset).min_bond
         })
+    }
+
+    /// `bond_ok` for the one market that may draw the bond. credit-market
+    /// requires this for new collateral and borrows.
+    pub fn bond_covers(e: &Env, asset: Address, market: Address) -> bool {
+        storage::market(e, &asset) == Some(market) && Self::bond_ok(e, asset)
     }
 }
 
