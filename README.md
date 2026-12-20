@@ -29,26 +29,23 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 
 ## Testnet deployment
 
-Live on Stellar testnet since 2026-12-16 12:54 UTC (`deployments/testnet.json`; tx hashes
+Live on Stellar testnet since 2026-12-20 06:23 UTC (`deployments/testnet.json`; tx hashes
 are also logged locally in `deployments/testnet-txs.log`):
 
 | Contract | ID |
 | --- | --- |
-| guard-oracle | [`CADDYBBHY4V6SG6CEEPS5YRTSPGQJIBAE6Z5NNWZINO6V26R5FGUZCVO`](https://stellar.expert/explorer/testnet/contract/CADDYBBHY4V6SG6CEEPS5YRTSPGQJIBAE6Z5NNWZINO6V26R5FGUZCVO) |
-| issuer-registry | [`CDWORWFWPB6EYZKRJHWFCYQLKEZRHBGIP7TFCA7NSRJDFZAPRAKS32EU`](https://stellar.expert/explorer/testnet/contract/CDWORWFWPB6EYZKRJHWFCYQLKEZRHBGIP7TFCA7NSRJDFZAPRAKS32EU) |
-| credit-market (mkUSDC) | [`CADKYCJ3QZ6SZFSVYL6RVK72CKTVYWWCYSTXYPTRRYC5O4H7NVLKIAWR`](https://stellar.expert/explorer/testnet/contract/CADKYCJ3QZ6SZFSVYL6RVK72CKTVYWWCYSTXYPTRRYC5O4H7NVLKIAWR) |
-| redemption-queue | [`CAD5LWJ2XIZS6QDEBXO5M7AHL22PP7GVUPFSLQHIHT32P5ICPOYJHV4P`](https://stellar.expert/explorer/testnet/contract/CAD5LWJ2XIZS6QDEBXO5M7AHL22PP7GVUPFSLQHIHT32P5ICPOYJHV4P) |
+| guard-oracle | [`CBG54BYIRJITIHZA2T2ZIXUOQV7HEYLZ77JPPWEJ4DSUT5D5HJABWC7A`](https://stellar.expert/explorer/testnet/contract/CBG54BYIRJITIHZA2T2ZIXUOQV7HEYLZ77JPPWEJ4DSUT5D5HJABWC7A) |
+| issuer-registry | [`CBHRYQDSG74YFEZBQY6F5ZPCX6EQ6HWM62JBUQJAXC4V7IWOOPM3MREM`](https://stellar.expert/explorer/testnet/contract/CBHRYQDSG74YFEZBQY6F5ZPCX6EQ6HWM62JBUQJAXC4V7IWOOPM3MREM) |
+| credit-market (mkUSDC) | [`CAP33M7AFHJ6RH6KGLXSVE6Y4JBWXXJBXJM2YE3ZGCKCW46TESNJK2VH`](https://stellar.expert/explorer/testnet/contract/CAP33M7AFHJ6RH6KGLXSVE6Y4JBWXXJBXJM2YE3ZGCKCW46TESNJK2VH) |
+| redemption-queue | [`CCI4EWHKMJV6JE3HPXO36RWOO5MYGOPFXLNE4APNQMBO2RYGRG74U45O`](https://stellar.expert/explorer/testnet/contract/CCI4EWHKMJV6JE3HPXO36RWOO5MYGOPFXLNE4APNQMBO2RYGRG74U45O) |
 | tTBILL SAC (auth required, revocable, clawback) | [`CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK`](https://stellar.expert/explorer/testnet/contract/CDF6CSYSHNXCWNOXK6ZCALPHFK7GYUGCW6D7ROOXRRNDOPTZZAHBODXK) |
 | tUSDC SAC (**mock**, self-minted) | [`CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS`](https://stellar.expert/explorer/testnet/contract/CAQ5TKGL37PH3H7BYWJN3HFDVJT2DICIOKDNB5CIEL4KUMEDQWI2YNPS) |
 
-**These contracts are older than this repo.** They were built from commit
-[`cd8ed48`](https://github.com/0xsawit/moku/commit/cd8ed48) (2026-12-16). The fixes made since
-then (v0.7 to v0.10 in [`docs/contracts-spec.md`](docs/contracts-spec.md), section 8) are in
-`contracts/` but not live until the next `npm run testnet:deploy`, so this README describes
-checks the live contracts don't have yet. The app has to match the contracts it talks to: built
-from this commit, it needs that redeploy first.
+Built from commit `8518c88`: v0.10 in [`docs/contracts-spec.md`](docs/contracts-spec.md),
+section 8. The contracts can't be upgraded in place, so a contract change only goes live with
+a new `npm run testnet:deploy`, and the app has to be rebuilt for the new IDs.
 
-First end-to-end borrow (2026-12-15, on the previous deployment from [PR 4](https://github.com/0xsawit/moku/pull/4)): alice locked
+First end-to-end borrow (2026-12-15, on an earlier deployment from [PR 4](https://github.com/0xsawit/moku/pull/4)): alice locked
 1,000 tTBILL and borrowed 650 tUSDC
 ([tx](https://stellar.expert/explorer/testnet/tx/560acbe365a4933755d1b188cef2e53f60be80a6ef50d557a4c0b01db8e2c62a)),
 health factor 1.21. USDC/USD came from the median of the real Reflector, RedStone and

@@ -4,7 +4,7 @@ Status: **v0.10 (2026-12-20)**. All four contracts are implemented: guard-oracle
 issuer-registry and the borrow path (PR #4), then redemption-queue, the Dutch auction,
 the redemption fallback and `reconcile` (v0.5), then the fixes from the 2026-12-16
 audit (v0.6), the 2026-12-19 reviews (v0.7, v0.8, v0.9) and the 2026-12-20 review (v0.10).
-The testnet deployment is still v0.6 (commit `cd8ed48`). Where the code differs from this text, see section 8. Decisions Harun made
+The testnet deployment runs v0.10 (commit `8518c88`). Where the code differs from this text, see section 8. Decisions Harun made
 on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
