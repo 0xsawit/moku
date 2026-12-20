@@ -37,6 +37,7 @@ impl FixedIdQueue {
         _borrower: Address,
         _asset: Address,
         _a: i128,
+        _debt: i128,
     ) -> u64 {
         1
     }

@@ -164,9 +164,18 @@ fn publish_nav(t: &T, nav: i128) {
 
 /// What credit-market does in expire_auction: send tTBILL, then enqueue.
 fn enqueue(t: &T, amount: i128) -> u64 {
+    enqueue_with_debt(t, amount, 0)
+}
+
+fn enqueue_with_debt(t: &T, amount: i128, debt: i128) -> u64 {
     t.tbill.mint(&t.queue.address, &amount);
-    t.queue
-        .enqueue(&t.market.address, &t.borrower, &t.tbill.address, &amount)
+    t.queue.enqueue(
+        &t.market.address,
+        &t.borrower,
+        &t.tbill.address,
+        &amount,
+        &debt,
+    )
 }
 
 fn advance(t: &T, secs: u64) {
@@ -209,12 +218,12 @@ fn only_allowed_markets_enqueue() {
     let other = Address::generate(&t.env);
     assert_eq!(
         t.queue
-            .try_enqueue(&other, &t.borrower, &t.tbill.address, &UNIT),
+            .try_enqueue(&other, &t.borrower, &t.tbill.address, &UNIT, &0),
         err(QueueError::NotMarket)
     );
     assert_eq!(
         t.queue
-            .try_enqueue(&t.market.address, &t.borrower, &t.tbill.address, &0),
+            .try_enqueue(&t.market.address, &t.borrower, &t.tbill.address, &0, &0),
         err(QueueError::InvalidAmount)
     );
 }
@@ -327,6 +336,43 @@ fn force_settle_buys_only_what_the_bond_can_pay_for() {
     assert_eq!((c.status, c.remaining), (ClaimStatus::Settled, 0));
     assert_eq!(c.paid, 5_000 * UNIT + rest);
     assert_eq!(t.tbill_token.balance(&t.queue.address), 0);
+    assert_eq!(t.queue.pending(&t.tbill.address).len(), 0);
+}
+
+#[test]
+fn bond_pays_every_claims_debt_before_any_surplus() {
+    let t = setup();
+    advance(&t, 1);
+    publish_nav(&t, 80 * ONE / 100);
+    // each claim quotes 3_980 and backs 3_250 of debt; the bond holds 5_000
+    let a = enqueue_with_debt(&t, 5_000 * UNIT, 3_250 * UNIT);
+    let b = enqueue_with_debt(&t, 5_000 * UNIT, 3_250 * UNIT);
+    advance(&t, 300);
+
+    assert_eq!(t.queue.force_settle(&a), 3_250 * UNIT);
+    let claim = t.queue.claim(&a);
+    assert_eq!((claim.status, claim.debt), (ClaimStatus::Pending, 0));
+    assert!(claim.remaining > 0);
+    assert_eq!(
+        t.queue.try_force_settle(&a),
+        err(QueueError::OtherClaimsFirst)
+    );
+
+    assert_eq!(t.queue.force_settle(&b), 1_750 * UNIT);
+    assert_eq!(t.queue.claim(&b).debt, 1_500 * UNIT);
+
+    // the issuer tops up the bond: b's debt still goes before a's surplus
+    t.registry.post_bond(&t.tbill.address, &(5_000 * UNIT));
+    assert_eq!(
+        t.queue.try_force_settle(&a),
+        err(QueueError::OtherClaimsFirst)
+    );
+    t.queue.force_settle(&b);
+    assert_eq!(t.queue.claim(&b).status, ClaimStatus::Settled);
+    assert_eq!(
+        t.queue.force_settle(&a),
+        quote_at(claim.remaining, 80 * ONE / 100, 50)
+    );
     assert_eq!(t.queue.pending(&t.tbill.address).len(), 0);
 }
 

@@ -15,6 +15,8 @@ pub enum DataKey {
     AllowedMarket(Address),
     /// Pending claim ids per tTBILL asset.
     Pending(Address),
+    /// Sum of `Claim::debt` over the pending claims of a tTBILL asset.
+    PendingDebt(Address),
 }
 
 pub fn config(e: &Env) -> QueueConfig {
@@ -58,5 +60,18 @@ pub fn set_pending(e: &Env, asset: &Address, ids: &Vec<u64>) {
         e.storage().persistent().remove(&key);
     } else {
         set_persistent(e, &key, ids);
+    }
+}
+
+pub fn pending_debt(e: &Env, asset: &Address) -> i128 {
+    get_persistent(e, &DataKey::PendingDebt(asset.clone())).unwrap_or(0)
+}
+
+pub fn set_pending_debt(e: &Env, asset: &Address, debt: i128) {
+    let key = DataKey::PendingDebt(asset.clone());
+    if debt == 0 {
+        e.storage().persistent().remove(&key);
+    } else {
+        set_persistent(e, &key, &debt);
     }
 }

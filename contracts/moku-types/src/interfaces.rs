@@ -68,6 +68,8 @@ pub enum QueueError {
     DeadlineNotReached = 6,
     InvalidAmount = 7,
     BondEmpty = 8,
+    /// Only a borrower surplus is left to pay, and other claims still have debt.
+    OtherClaimsFirst = 9,
 }
 
 #[contractclient(name = "QueueClient")]
@@ -78,6 +80,7 @@ pub trait QueueInterface {
         borrower: Address,
         asset: Address,
         amount: i128,
+        debt: i128,
     ) -> Result<u64, QueueError>;
     fn pending(env: Env, asset: Address) -> Vec<u64>;
 }

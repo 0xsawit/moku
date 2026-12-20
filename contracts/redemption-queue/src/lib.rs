@@ -72,20 +72,21 @@ impl RedemptionQueue {
     }
 
     /// Opens a claim for `amount` tTBILL that `market` has already sent to
-    /// this contract. Returns the claim id (ids start at 1).
+    /// this contract, backing `debt` tUSDC. Returns the claim id (ids start at 1).
     pub fn enqueue(
         e: &Env,
         market: Address,
         borrower: Address,
         asset: Address,
         amount: i128,
+        debt: i128,
     ) -> Result<u64, QueueError> {
         market.require_auth();
         storage::bump_instance(e);
         if !storage::is_allowed_market(e, &market) {
             return Err(QueueError::NotMarket);
         }
-        if amount <= 0 {
+        if amount <= 0 || debt < 0 {
             return Err(QueueError::InvalidAmount);
         }
 
@@ -98,6 +99,7 @@ impl RedemptionQueue {
             asset: asset.clone(),
             amount,
             remaining: amount,
+            debt,
             created: e.ledger().timestamp(),
             status: ClaimStatus::Pending,
             paid: 0,
@@ -111,6 +113,7 @@ impl RedemptionQueue {
         let mut ids = storage::pending(e, &asset);
         ids.push_back(id);
         storage::set_pending(e, &asset, &ids);
+        storage::set_pending_debt(e, &asset, storage::pending_debt(e, &asset) + debt);
 
         Enqueued {
             claim_id: id,
@@ -156,6 +159,8 @@ impl RedemptionQueue {
     /// bond (falling back to `enqueue_nav` if live NAV is unavailable). A bond
     /// below the quote buys only its share of the collateral; the rest stays
     /// pending. Fails with `BondEmpty` when the bond can't pay anything.
+    /// While other claims have unpaid debt, the bond pays this claim's debt but
+    /// not the borrower's surplus (`OtherClaimsFirst`).
     pub fn force_settle(e: &Env, claim_id: u64) -> Result<i128, QueueError> {
         storage::bump_instance(e);
         let mut c = Self::load_pending(e, claim_id)?;
@@ -176,7 +181,16 @@ impl RedemptionQueue {
             })
             .ok_or(QueueError::NavUnavailable)?;
         let queue = e.current_contract_address();
-        let paid = registry.draw_bond(&queue, &c.asset, &quote, &c.market);
+        let others_wait = storage::pending_debt(e, &c.asset) > c.debt;
+        let due = if others_wait {
+            quote.min(c.debt)
+        } else {
+            quote
+        };
+        if due == 0 && quote > 0 {
+            return Err(QueueError::OtherClaimsFirst);
+        }
+        let paid = registry.draw_bond(&queue, &c.asset, &due, &c.market);
 
         let bought = if paid == quote {
             c.remaining
@@ -254,6 +268,14 @@ impl RedemptionQueue {
     fn finish(e: &Env, c: &mut Claim, paid: i128, nav: i128, forced: bool) {
         c.paid += paid;
         c.forced |= forced;
+        // the market writes off or covers whatever debt is left on the last payment
+        let cleared = if c.remaining == 0 {
+            c.debt
+        } else {
+            paid.min(c.debt)
+        };
+        c.debt -= cleared;
+        storage::set_pending_debt(e, &c.asset, storage::pending_debt(e, &c.asset) - cleared);
         if c.remaining == 0 {
             c.status = ClaimStatus::Settled;
             let mut ids = storage::pending(e, &c.asset);

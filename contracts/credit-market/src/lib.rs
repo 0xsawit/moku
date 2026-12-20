@@ -742,8 +742,13 @@ impl CreditMarket {
         let market = e.current_contract_address();
         let queue = guards::issuer_info(e, &cfg).redemption_queue;
         Self::collateral_token(e, &cfg).transfer(&market, &queue, &collateral);
-        let claim_id =
-            QueueClient::new(e, &queue).enqueue(&market, &borrower, &cfg.collateral, &collateral);
+        let claim_id = QueueClient::new(e, &queue).enqueue(
+            &market,
+            &borrower,
+            &cfg.collateral,
+            &collateral,
+            &debt,
+        );
         if storage::redemption(e, claim_id).is_some() {
             return Err(MarketError::ClaimIdTaken);
         }
