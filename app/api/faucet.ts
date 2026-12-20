@@ -6,7 +6,7 @@
  * and FAUCET_USDC_ISSUER_SECRET in the host's environment. vite dev serves
  * the same handler (see vite.config.ts).
  */
-import { FaucetError, runFaucet } from "../server/faucet"
+import { FaucetError, runFaucet } from "../server/faucet.js"
 
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
