@@ -34,4 +34,12 @@ pub enum MarketError {
     /// The queue returned a claim id the market already holds a redemption
     /// for (see issuer-registry `set_redemption_queue`).
     ClaimIdTaken = 25,
+    /// A clawback is not reconciled yet, so no collateral may leave.
+    ClawbackPending = 26,
+    /// `force_reconcile` before the issuer's deadline.
+    DeadlineNotReached = 27,
+    /// Bids were blocked; `resume_auction` restarts the window.
+    AuctionPaused = 28,
+    /// `pause_auction` while bids are possible.
+    BiddingOpen = 29,
 }

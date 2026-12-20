@@ -26,6 +26,26 @@ impl MockQueue {
     }
 }
 
+/// Stands in for credit-market's views.
+#[contract]
+pub struct MockMarket;
+
+#[contractimpl]
+impl MockMarket {
+    pub fn set_shortfall(e: Env, amount: i128) {
+        e.storage().instance().set(&symbol_short!("s"), &amount);
+    }
+    pub fn clawback_shortfall(e: Env) -> i128 {
+        e.storage().instance().get(&symbol_short!("s")).unwrap_or(0)
+    }
+    pub fn set_debt(e: Env, amount: i128) {
+        e.storage().instance().set(&symbol_short!("d"), &amount);
+    }
+    pub fn total_debt(e: Env) -> i128 {
+        e.storage().instance().get(&symbol_short!("d")).unwrap_or(0)
+    }
+}
+
 fn demo_params() -> RiskParams {
     RiskParams {
         max_ltv_bps: 7_000,
@@ -288,6 +308,27 @@ fn issuer_cannot_slow_liquidations_or_raise_the_cap() {
 }
 
 #[test]
+fn threshold_and_bonus_must_leave_liquidations_solvent() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    let mut p = demo_params();
+    p.liq_threshold_bps = 9_500;
+    p.max_bonus_bps = 2_000;
+    assert_eq!(
+        s.registry.try_admin_set_risk_params(&s.tbill, &p),
+        Err(Ok(RegistryError::InvalidParams))
+    );
+    p.max_bonus_bps = 527; // 0.95 * 1.0527 > 1
+    assert_eq!(
+        s.registry.try_admin_set_risk_params(&s.tbill, &p),
+        Err(Ok(RegistryError::InvalidParams))
+    );
+    p.max_bonus_bps = 526;
+    s.registry.admin_set_risk_params(&s.tbill, &p);
+}
+
+#[test]
 fn bond_top_up_and_withdraw_keeps_minimum() {
     let s = setup();
     register(&s, 5_000 * UNIT);
@@ -327,6 +368,22 @@ fn withdraw_bond_refuses_when_inactive_or_queue_has_pending_claims() {
     busy.set_pending(&Vec::new(&s.env));
     s.registry.withdraw_bond(&s.tbill, &(3_000 * UNIT));
     assert_eq!(s.registry.bond_balance(&s.tbill), 5_000 * UNIT);
+}
+
+#[test]
+fn withdraw_bond_waits_for_the_clawback_to_be_reconciled() {
+    let s = setup();
+    register(&s, 7_000 * UNIT);
+    let market = MockMarketClient::new(&s.env, &s.env.register(MockMarket, ()));
+    s.registry.set_market(&s.tbill, &market.address);
+
+    market.set_shortfall(&1);
+    assert_eq!(
+        s.registry.try_withdraw_bond(&s.tbill, &UNIT),
+        Err(Ok(RegistryError::ClawbackPending))
+    );
+    market.set_shortfall(&0);
+    s.registry.withdraw_bond(&s.tbill, &UNIT);
 }
 
 #[test]
@@ -486,6 +543,29 @@ fn market_cannot_move_while_queue_has_pending_claims() {
 }
 
 #[test]
+fn market_cannot_move_while_it_has_open_loans() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+    let old = MockMarketClient::new(&s.env, &s.env.register(MockMarket, ()));
+    let new = Address::generate(&s.env);
+    s.registry.set_market(&s.tbill, &old.address);
+    assert!(s.registry.bond_covers(&s.tbill, &old.address));
+    assert!(!s.registry.bond_covers(&s.tbill, &new));
+
+    old.set_debt(&1);
+    assert_eq!(
+        s.registry.try_set_market(&s.tbill, &new),
+        Err(Ok(RegistryError::MarketHasDebt.into()))
+    );
+    s.registry.set_market(&s.tbill, &old.address); // same market: fine
+
+    old.set_debt(&0);
+    s.registry.set_market(&s.tbill, &new);
+    assert!(!s.registry.bond_covers(&s.tbill, &old.address));
+    assert!(s.registry.bond_covers(&s.tbill, &new));
+}
+
+#[test]
 fn liquidators_and_kill_switch() {
     let s = setup();
     register(&s, 5_000 * UNIT);
@@ -501,6 +581,27 @@ fn liquidators_and_kill_switch() {
     assert!(!s.registry.bond_ok(&s.tbill));
     s.registry.set_active(&s.tbill, &true);
     assert!(s.registry.bond_ok(&s.tbill));
+}
+
+#[test]
+fn admin_rotates_the_issuer_to_the_new_sac_admin() {
+    let s = setup();
+    register(&s, 7_000 * UNIT);
+    let new_issuer = Address::generate(&s.env);
+    assert_eq!(
+        s.registry.try_rotate_issuer(&s.tbill, &new_issuer),
+        Err(Ok(RegistryError::NotAssetIssuer))
+    );
+
+    StellarAssetClient::new(&s.env, &s.tbill).set_admin(&new_issuer);
+    s.registry.rotate_issuer(&s.tbill, &new_issuer);
+    assert_eq!(s.env.auths()[0].0, s.owner);
+    assert_eq!(s.registry.issuer_info(&s.tbill).issuer, new_issuer);
+    assert_eq!(s.registry.bond_balance(&s.tbill), 7_000 * UNIT);
+
+    s.registry
+        .set_liquidator(&s.tbill, &Address::generate(&s.env), &true);
+    assert_eq!(s.env.auths()[0].0, new_issuer);
 }
 
 #[test]

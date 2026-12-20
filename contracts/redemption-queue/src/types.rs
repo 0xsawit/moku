@@ -15,11 +15,16 @@ pub struct Claim {
     pub borrower: Address,
     pub asset: Address,
     pub amount: i128,
+    /// Collateral nobody has paid for yet.
+    pub remaining: i128,
+    /// Borrower debt the market still waits for.
+    pub debt: i128,
     pub created: u64,
     pub status: ClaimStatus,
     pub paid: i128,
     pub forced: bool,
-    /// NAV (USD, 14 dp) at enqueue time; fallback for `force_settle` if live NAV is unavailable.
+    /// NAV (or `safe_price` without a valid NAV) at enqueue time, 14 dp; used by
+    /// `force_settle` when there is no live NAV.
     pub enqueue_nav: i128,
 }
 

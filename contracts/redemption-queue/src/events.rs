@@ -20,6 +20,7 @@ pub struct Settled {
     /// NAV (USD, 14 dp) the payout was computed from.
     pub nav: i128,
     pub forced: bool,
+    pub remaining: i128,
 }
 
 #[contractevent]

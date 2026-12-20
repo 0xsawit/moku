@@ -7,7 +7,7 @@ extern crate std;
 use super::*;
 use guard_oracle::{
     GuardOracle, GuardOracleClient,
-    types::{AssetCfg, Hours, PushSource, Quote, SourceCfg, SourceKind},
+    types::{AssetCfg, Hours, MarketHours, PushSource, Quote, SourceCfg, SourceKind},
 };
 use issuer_registry::{IssuerRegistry, IssuerRegistryClient};
 use moku_types::{Asset, RiskParams};
@@ -37,6 +37,7 @@ impl FixedIdQueue {
         _borrower: Address,
         _asset: Address,
         _a: i128,
+        _debt: i128,
     ) -> u64 {
         1
     }
@@ -527,6 +528,30 @@ fn bond_below_minimum_blocks_new_risk() {
 }
 
 #[test]
+fn replaced_market_stops_lending() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(500 * UNIT));
+    t.market.borrow(&t.borrower, &(100 * UNIT));
+    let next = Address::generate(&t.env);
+    assert_eq!(
+        t.registry.try_set_market(&t.tbill.address, &next),
+        Err(Ok(moku_types::RegistryError::MarketHasDebt.into()))
+    );
+
+    t.market.repay(&t.borrower, &t.borrower, &(100 * UNIT));
+    t.registry.set_market(&t.tbill.address, &next);
+    assert_eq!(
+        t.market.try_borrow(&t.borrower, &UNIT),
+        err(MarketError::BondInsufficient)
+    );
+    assert_eq!(
+        t.market.try_deposit_collateral(&t.borrower, &UNIT),
+        err(MarketError::BondInsufficient)
+    );
+    t.market.withdraw_collateral(&t.borrower, &(500 * UNIT));
+}
+
+#[test]
 fn pause_blocks_supply_and_borrow_only() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
@@ -720,6 +745,31 @@ fn bid_refuses_after_the_price_recovers() {
 }
 
 #[test]
+fn bid_while_closed_pays_out_at_the_nav_without_the_haircut() {
+    let t = setup();
+    let asset = Asset::Stellar(t.tbill.address.clone());
+    let mut cfg = t.oracle.asset_cfg(&asset);
+    cfg.hours = Hours::Window(MarketHours {
+        open_secs_utc: 0,
+        close_secs_utc: 86_400,
+        weekdays_mask: 0x7f,
+        force_closed: false,
+    });
+    t.oracle.set_asset(&asset, &cfg, &t.issuer);
+    let nav = 885 * ONE / 1_000;
+    open_and_drop(&t, 700 * UNIT, nav); // HF 1.01
+    assert_eq!(
+        t.market.try_start_auction(&t.liq, &t.borrower),
+        err(MarketError::PositionHealthy)
+    );
+
+    t.oracle.set_force_closed(&asset, &true); // the 2% haircut puts HF at 0.99
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    let out = t.market.bid(&t.liq, &t.borrower, &a.max_repay);
+    assert_eq!(out, health::collateral_for_repay(a.max_repay, 0, nav));
+}
+
+#[test]
 fn unhealthy_auction_cannot_be_closed_early() {
     let t = setup();
     open_and_drop(&t, 700 * UNIT, 85 * ONE / 100);
@@ -819,6 +869,62 @@ fn frozen_or_unpriced_positions_are_not_auctioned() {
         t.market.try_start_auction(&t.liq, &t.borrower),
         err(MarketError::OracleUnavailable)
     );
+}
+
+#[test]
+fn freezing_a_position_ends_its_auction() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    t.market.set_position_frozen(&t.borrower, &true);
+    assert_eq!(t.market.auction(&t.borrower), None);
+    advance(&t, 3_600);
+    t.market.set_position_frozen(&t.borrower, &false);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::NoAuction)
+    );
+
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    assert_eq!(a.end, t.env.ledger().timestamp() + 120);
+    assert_eq!(t.market.current_bonus_bps(&t.borrower), 0);
+}
+
+#[test]
+fn auction_gets_a_full_window_after_an_outage() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    assert_eq!(
+        t.market.try_pause_auction(&t.borrower),
+        err(MarketError::BiddingOpen)
+    );
+
+    advance(&t, 27 * 3_600); // every price is stale
+    t.market.pause_auction(&t.borrower);
+    assert_eq!(
+        t.market.try_resume_auction(&t.borrower),
+        err(MarketError::OracleUnavailable)
+    );
+
+    set_prices(&t, ONE, 80 * ONE / 100);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::AuctionPaused)
+    );
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &UNIT),
+        err(MarketError::AuctionPaused)
+    );
+    let a = t.market.resume_auction(&t.borrower);
+    assert_eq!(a.end, t.env.ledger().timestamp() + 120);
+    assert_eq!(t.market.current_bonus_bps(&t.borrower), 0);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::AuctionNotEnded)
+    );
+    advance(&t, 120);
+    assert_eq!(t.market.expire_auction(&t.borrower), 1);
 }
 
 #[test]
@@ -942,6 +1048,65 @@ fn silent_issuer_is_paid_for_by_the_bond() {
 }
 
 #[test]
+fn bond_pays_when_the_issuer_nav_was_already_invalid_at_enqueue() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+    advance(&t, 1);
+    // the publishers see 0.80 while the issuer leaves its NAV at 1.00
+    let now = t.env.ledger().timestamp();
+    let asset = Asset::Stellar(t.tbill.address.clone());
+    for (publisher, id) in [(&t.pub_a, 2), (&t.pub_b, 3)] {
+        t.oracle
+            .publish(publisher, &asset, &id, &(80 * ONE / 100), &now);
+    }
+    t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 120);
+    let claim = t.market.expire_auction(&t.borrower);
+    assert!(t.oracle.try_nav(&asset).is_err());
+
+    advance(&t, 300);
+    assert_eq!(t.queue.force_settle(&claim), 796 * UNIT);
+    assert_eq!(t.market.state().in_redemption, 0);
+}
+
+#[test]
+fn partly_paid_redemption_keeps_the_rest_of_the_debt_open() {
+    let t = setup();
+    let (claim, debt) = expire_unsold(&t, 80 * ONE / 100);
+    // leave 100 tUSDC in the bond
+    t.registry.draw_bond(
+        &t.market.address,
+        &t.tbill.address,
+        &(4_900 * UNIT),
+        &t.market.address,
+    );
+    advance(&t, 300);
+    let share_price = t.market.share_price();
+    assert_eq!(t.queue.force_settle(&claim), 100 * UNIT);
+
+    let r = t.market.redemption(&claim).unwrap();
+    assert_eq!(r.debt, debt - 100 * UNIT);
+    assert_eq!(r.collateral, t.tbill_token.balance(&t.queue.address));
+    assert_eq!(t.market.state().in_redemption, r.debt);
+    assert_eq!(t.market.share_price(), share_price);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::InRedemption
+    );
+
+    let before = t.usdc_token.balance(&t.borrower);
+    let rest = t.queue.settle(&claim);
+    assert_eq!(t.usdc_token.balance(&t.borrower), before + rest - r.debt);
+    assert_eq!(t.market.state().in_redemption, 0);
+    assert_eq!(t.market.redemption(&claim), None);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Closed
+    );
+}
+
+#[test]
 fn queue_with_pending_claims_cannot_be_replaced() {
     let t = setup();
     let (claim, _) = expire_unsold(&t, 80 * ONE / 100);
@@ -1017,17 +1182,35 @@ fn surplus_waits_when_the_borrower_cannot_receive_it() {
 }
 
 #[test]
+fn frozen_borrower_gets_the_surplus_only_after_the_unfreeze() {
+    let t = setup();
+    let (claim_id, debt) = expire_unsold(&t, 80 * ONE / 100);
+    t.market.set_position_frozen(&t.borrower, &true);
+    let before = t.usdc_token.balance(&t.borrower);
+    let paid = t.queue.settle(&claim_id);
+    assert_eq!(t.usdc_token.balance(&t.borrower), before);
+    assert_eq!(t.market.unclaimed(&t.borrower), paid - debt);
+    assert_eq!(
+        t.market.try_claim_surplus(&t.borrower),
+        err(MarketError::AccountFrozen)
+    );
+
+    t.market.set_position_frozen(&t.borrower, &false);
+    assert_eq!(t.market.claim_surplus(&t.borrower), paid - debt);
+}
+
+#[test]
 fn only_the_claims_queue_can_settle_it() {
     let t = setup();
     assert_eq!(
-        t.market.try_on_redemption_settled(&7, &UNIT),
+        t.market.try_on_redemption_settled(&7, &UNIT, &0),
         err(MarketError::UnknownClaim)
     );
     let (claim_id, _) = expire_unsold(&t, 80 * ONE / 100);
     t.env.set_auths(&[]); // nobody signs: the queue isn't the caller here
     assert!(
         t.market
-            .try_on_redemption_settled(&claim_id, &(10_000 * UNIT))
+            .try_on_redemption_settled(&claim_id, &(10_000 * UNIT), &0)
             .is_err()
     );
 }
@@ -1096,6 +1279,101 @@ fn reconcile_needs_a_frozen_borrower() {
     // a SAC freeze of the borrower's own account counts too
     t.tbill.set_authorized(&t.borrower, &false);
     assert_eq!(t.market.reconcile(&t.borrower), 100 * UNIT);
+}
+
+#[test]
+fn no_collateral_leaves_while_a_clawback_is_unreconciled() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    let dave = Address::generate(&t.env);
+    t.tbill.set_authorized(&dave, &true);
+    t.tbill.mint(&dave, &(1_000 * UNIT));
+    t.market.deposit_collateral(&dave, &(1_000 * UNIT));
+    t.market.start_auction(&t.liq, &t.borrower);
+
+    // dave's tTBILL is clawed back without a freeze first
+    t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
+    assert_eq!(t.market.clawback_shortfall(), 1_000 * UNIT);
+    assert_eq!(
+        t.market.try_withdraw_collateral(&dave, &(1_000 * UNIT)),
+        err(MarketError::ClawbackPending)
+    );
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &(100 * UNIT)),
+        err(MarketError::ClawbackPending)
+    );
+    advance(&t, 120);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::ClawbackPending)
+    );
+
+    t.registry.post_bond(&t.tbill.address, &UNIT);
+    assert_eq!(
+        t.registry.try_withdraw_bond(&t.tbill.address, &UNIT),
+        Err(Ok(moku_types::RegistryError::ClawbackPending))
+    );
+
+    t.market.set_position_frozen(&dave, &true);
+    assert_eq!(t.market.reconcile(&dave), 1_000 * UNIT);
+    assert_eq!(t.market.clawback_shortfall(), 0);
+    t.registry.withdraw_bond(&t.tbill.address, &UNIT);
+    t.market.bid(&t.liq, &t.borrower, &(100 * UNIT));
+}
+
+#[test]
+fn anyone_reconciles_after_the_deadline_when_the_issuer_does_not() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+    let eve = Address::generate(&t.env);
+    t.tbill.set_authorized(&eve, &true);
+    t.tbill.mint(&eve, &(1_000 * UNIT));
+    t.market.deposit_collateral(&eve, &(1_000 * UNIT));
+
+    t.market.set_position_frozen(&t.borrower, &true);
+    assert_eq!(t.market.report_clawback(), 0);
+    assert_eq!(
+        t.market.try_force_reconcile(&t.borrower),
+        err(MarketError::NoShortfall)
+    );
+
+    advance(&t, 10);
+    t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
+    assert_eq!(t.market.report_clawback(), 1_000 * UNIT);
+    // the issuer can't dodge by unfreezing, freezing again or naming eve later
+    assert_eq!(
+        t.market.try_set_position_frozen(&t.borrower, &false),
+        err(MarketError::ClawbackPending)
+    );
+    advance(&t, 1);
+    t.market.set_position_frozen(&t.borrower, &true);
+    t.market.set_position_frozen(&eve, &true);
+
+    advance(&t, 298);
+    t.market.report_clawback(); // a second report doesn't restart the clock
+    assert_eq!(
+        t.market.try_force_reconcile(&t.borrower),
+        err(MarketError::DeadlineNotReached)
+    );
+    advance(&t, 1);
+    assert_eq!(
+        t.market.try_force_reconcile(&eve),
+        err(MarketError::BorrowerNotFrozen)
+    );
+
+    t.env.set_auths(&[]); // nobody signs
+    let debt = t.market.debt_of(&t.borrower);
+    assert_eq!(t.market.force_reconcile(&t.borrower), 1_000 * UNIT);
+    assert_eq!(t.market.debt_of(&t.borrower), 0);
+    assert_eq!(
+        t.registry.bond_balance(&t.tbill.address),
+        5_000 * UNIT - debt
+    );
+    assert_eq!(
+        t.market.try_force_reconcile(&eve),
+        err(MarketError::NoShortfall)
+    );
 }
 
 #[test]
@@ -1317,7 +1595,7 @@ fn in_redemption_debt_counts_toward_borrow_cap_and_huge_borrow_will_not_panic() 
 }
 
 #[test]
-fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_closes() {
+fn dust_collateral_buyout_succeeds_after_accrual_and_repaid_auction_closes_while_frozen() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
     t.market.borrow(&t.borrower, &(700 * UNIT));
@@ -1344,7 +1622,7 @@ fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_close
     assert_eq!(t.market.debt_of(&t.borrower), 0);
     assert_eq!(t.market.auction(&t.borrower), None);
 
-    // Frozen borrower who repays in full during an auction can still have the dead auction closed
+    // A borrower who repays in full while the market is frozen can still have the dead auction closed
     t.registry.post_bond(&t.tbill.address, &(1_000 * UNIT));
     let other = Address::generate(&t.env);
     t.tbill.set_authorized(&other, &true);
@@ -1356,12 +1634,11 @@ fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_close
     advance(&t, 1);
     set_prices(&t, ONE, 80 * ONE / 100);
     t.market.start_auction(&t.liq, &other);
-    t.market.set_position_frozen(&other, &true);
+    t.tbill.set_authorized(&t.market.address, &false);
     t.usdc.mint(&other, &(10 * UNIT));
     t.market.repay(&other, &other, &(710 * UNIT));
     assert_eq!(t.market.expire_auction(&other), 0);
-    let pos = t.market.position(&other);
-    assert_eq!((pos.status, pos.frozen), (PositionStatus::Active, true));
+    assert_eq!(t.market.position(&other).status, PositionStatus::Active);
 }
 
 #[test]

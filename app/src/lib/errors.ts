@@ -38,6 +38,10 @@ const MARKET: Record<number, string> = {
 	23: "There's no debt to repay.",
 	24: "Invalid rate model.",
 	25: "The redemption queue reused a claim id that is still open.",
+	26: "The issuer clawed back collateral that isn't reconciled yet, so collateral can't move.",
+	27: "The issuer still has time to reconcile this clawback.",
+	28: "The auction is paused. Resume it once bids are possible again.",
+	29: "Bids are possible right now, so the auction can't be paused.",
 	100: "Not enough mkUSDC.",
 	101: "The mkUSDC allowance is too low.",
 }
@@ -69,6 +73,8 @@ const REGISTRY: Record<number, string> = {
 	11: "That redemption queue isn't approved.",
 	12: "The bond can only pay the market.",
 	13: "The current redemption queue still has pending claims.",
+	14: "Reconcile the clawback before withdrawing bond.",
+	15: "The current market still has open loans.",
 }
 
 const QUEUE: Record<number, string> = {
@@ -79,6 +85,8 @@ const QUEUE: Record<number, string> = {
 	5: "Only the issuer can settle a claim.",
 	6: "The settle deadline hasn't passed yet.",
 	7: "Enter a valid amount.",
+	8: "The issuer bond is empty, so it can't pay for this claim.",
+	9: "The bond has to repay the debt of the other claims first.",
 }
 
 /** Stellar Asset Contract errors (soroban-env `ContractError`). */

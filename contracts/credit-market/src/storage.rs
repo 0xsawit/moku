@@ -13,6 +13,8 @@ pub enum DataKey {
     Rate,
     State,
     Paused,
+    /// When an unreconciled clawback was first reported.
+    ShortfallSince,
     Position(Address),
     /// While a borrower's auction runs.
     Auction(Address),
@@ -55,6 +57,18 @@ pub fn paused(e: &Env) -> bool {
 
 pub fn set_paused(e: &Env, paused: bool) {
     e.storage().instance().set(&DataKey::Paused, &paused);
+}
+
+pub fn shortfall_since(e: &Env) -> Option<u64> {
+    e.storage().instance().get(&DataKey::ShortfallSince)
+}
+
+pub fn set_shortfall_since(e: &Env, at: u64) {
+    e.storage().instance().set(&DataKey::ShortfallSince, &at);
+}
+
+pub fn clear_shortfall_since(e: &Env) {
+    e.storage().instance().remove(&DataKey::ShortfallSince);
 }
 
 pub fn position(e: &Env, who: &Address) -> Position {

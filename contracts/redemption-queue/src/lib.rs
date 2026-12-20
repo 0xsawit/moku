@@ -7,8 +7,8 @@
 //! redeemed tTBILL is burned (on a classic asset that is the same as paying
 //! it back to the issuer account, so the fund shares are cancelled). If the
 //! issuer does not settle before `settle_deadline_secs`, anyone can call
-//! `force_settle` and the issuer bond pays instead, so suppliers never wait
-//! on the issuer forever. Either way the market is told through
+//! `force_settle` and the issuer bond pays instead; if the bond can't pay for
+//! all of the collateral, the rest of the claim stays open. Either way the market is told through
 //! `on_redemption_settled` and repays the borrower's debt from the tUSDC.
 
 mod events;
@@ -17,6 +17,7 @@ pub mod types;
 
 use moku_types::{
     Asset, BPS, MarketCallbackClient, OracleClient, PRICE_SCALE, QueueError, RegistryClient,
+    math::mul_div_ceil,
 };
 use soroban_sdk::{Address, Env, Vec, contract, contractimpl, token::TokenClient};
 use stellar_access::ownable::{self as ownable, Ownable};
@@ -71,20 +72,21 @@ impl RedemptionQueue {
     }
 
     /// Opens a claim for `amount` tTBILL that `market` has already sent to
-    /// this contract. Returns the claim id (ids start at 1).
+    /// this contract, backing `debt` tUSDC. Returns the claim id (ids start at 1).
     pub fn enqueue(
         e: &Env,
         market: Address,
         borrower: Address,
         asset: Address,
         amount: i128,
+        debt: i128,
     ) -> Result<u64, QueueError> {
         market.require_auth();
         storage::bump_instance(e);
         if !storage::is_allowed_market(e, &market) {
             return Err(QueueError::NotMarket);
         }
-        if amount <= 0 {
+        if amount <= 0 || debt < 0 {
             return Err(QueueError::InvalidAmount);
         }
 
@@ -96,11 +98,14 @@ impl RedemptionQueue {
             borrower: borrower.clone(),
             asset: asset.clone(),
             amount,
+            remaining: amount,
+            debt,
             created: e.ledger().timestamp(),
             status: ClaimStatus::Pending,
             paid: 0,
             forced: false,
             enqueue_nav: Self::fresh_nav(e, &cfg, &asset)
+                .or_else(|| Self::safe_price(e, &cfg, &asset))
                 .filter(|&n| try_quote_at(amount, n, 0).is_some())
                 .unwrap_or(0),
         };
@@ -108,6 +113,7 @@ impl RedemptionQueue {
         let mut ids = storage::pending(e, &asset);
         ids.push_back(id);
         storage::set_pending(e, &asset, &ids);
+        storage::set_pending_debt(e, &asset, storage::pending_debt(e, &asset) + debt);
 
         Enqueued {
             claim_id: id,
@@ -120,7 +126,7 @@ impl RedemptionQueue {
     }
 
     /// tUSDC the issuer would pay for this claim now:
-    /// `amount * NAV * (10_000 - redemption_fee_bps) / 10_000`.
+    /// `remaining * NAV * (10_000 - redemption_fee_bps) / 10_000`.
     pub fn quote(e: &Env, claim_id: u64) -> Result<i128, QueueError> {
         let c = Self::load(e, claim_id)?;
         let (_, quote) = Self::quote_now(e, &storage::config(e), &c)?;
@@ -143,13 +149,18 @@ impl RedemptionQueue {
         if paid > 0 {
             TokenClient::new(e, &cfg.pay_token).transfer(&issuer, &c.market, &paid);
         }
-        TokenClient::new(e, &c.asset).burn(&e.current_contract_address(), &c.amount);
+        TokenClient::new(e, &c.asset).burn(&e.current_contract_address(), &c.remaining);
+        c.remaining = 0;
         Self::finish(e, &mut c, paid, nav, false);
         Ok(paid)
     }
 
     /// After `settle_deadline_secs`, anyone can settle the claim from the issuer
-    /// bond (falling back to `enqueue_nav` if live NAV is unavailable).
+    /// bond (falling back to `enqueue_nav` if live NAV is unavailable). A bond
+    /// below the quote buys only its share of the collateral; the rest stays
+    /// pending. Fails with `BondEmpty` when the bond can't pay anything.
+    /// While other claims have unpaid debt, the bond pays this claim's debt but
+    /// not the borrower's surplus (`OtherClaimsFirst`).
     pub fn force_settle(e: &Env, claim_id: u64) -> Result<i128, QueueError> {
         storage::bump_instance(e);
         let mut c = Self::load_pending(e, claim_id)?;
@@ -162,18 +173,36 @@ impl RedemptionQueue {
 
         let fee = params.redemption_fee_bps;
         let (nav, quote) = Self::fresh_nav(e, &cfg, &c.asset)
-            .and_then(|n| Some((n, try_quote_at(c.amount, n, fee)?)))
+            .and_then(|n| Some((n, try_quote_at(c.remaining, n, fee)?)))
             .or_else(|| {
                 (c.enqueue_nav > 0)
                     .then_some(c.enqueue_nav)
-                    .and_then(|n| Some((n, try_quote_at(c.amount, n, fee)?)))
+                    .and_then(|n| Some((n, try_quote_at(c.remaining, n, fee)?)))
             })
             .ok_or(QueueError::NavUnavailable)?;
         let queue = e.current_contract_address();
-        let paid = registry.draw_bond(&queue, &c.asset, &quote, &c.market);
+        let others_wait = storage::pending_debt(e, &c.asset) > c.debt;
+        let due = if others_wait {
+            quote.min(c.debt)
+        } else {
+            quote
+        };
+        if due == 0 && quote > 0 {
+            return Err(QueueError::OtherClaimsFirst);
+        }
+        let paid = registry.draw_bond(&queue, &c.asset, &due, &c.market);
+
+        let bought = if paid == quote {
+            c.remaining
+        } else if paid > 0 {
+            mul_div_ceil(c.remaining, paid, quote)
+        } else {
+            return Err(QueueError::BondEmpty);
+        };
+        c.remaining -= bought;
 
         // Best-effort burn: SAC freeze/clawback on the queue must not block bond payout.
-        let _ = TokenClient::new(e, &c.asset).try_burn(&queue, &c.amount);
+        let _ = TokenClient::new(e, &c.asset).try_burn(&queue, &bought);
         Self::finish(e, &mut c, paid, nav, true);
         Ok(paid)
     }
@@ -217,38 +246,55 @@ impl RedemptionQueue {
         }
     }
 
+    fn safe_price(e: &Env, cfg: &QueueConfig, asset: &Address) -> Option<i128> {
+        match OracleClient::new(e, &cfg.oracle).try_safe_price(&Asset::Stellar(asset.clone())) {
+            Ok(Ok(p)) if p.price > 0 => Some(p.price),
+            _ => None,
+        }
+    }
+
     /// (NAV, tUSDC the issuer owes for the claim right now).
     fn quote_now(e: &Env, cfg: &QueueConfig, c: &Claim) -> Result<(i128, i128), QueueError> {
         let nav = Self::fresh_nav(e, cfg, &c.asset).ok_or(QueueError::NavUnavailable)?;
         let fee = RegistryClient::new(e, &cfg.registry)
             .risk_params(&c.asset)
             .redemption_fee_bps;
-        let quote = try_quote_at(c.amount, nav, fee).ok_or(QueueError::NavUnavailable)?;
+        let quote = try_quote_at(c.remaining, nav, fee).ok_or(QueueError::NavUnavailable)?;
         Ok((nav, quote))
     }
 
-    /// Marks the claim settled, drops it from the pending list and tells
-    /// the market, which repays the borrower's debt from `paid`.
+    /// Records the payment and tells the market, which repays the borrower's
+    /// debt from `paid`. Closes the claim once no collateral is left.
     fn finish(e: &Env, c: &mut Claim, paid: i128, nav: i128, forced: bool) {
-        c.status = ClaimStatus::Settled;
-        c.paid = paid;
-        c.forced = forced;
-        storage::set_claim(e, c);
-
-        let mut ids = storage::pending(e, &c.asset);
-        if let Some(i) = ids.first_index_of(c.id) {
-            ids.remove(i);
-            storage::set_pending(e, &c.asset, &ids);
+        c.paid += paid;
+        c.forced |= forced;
+        // the market writes off or covers whatever debt is left on the last payment
+        let cleared = if c.remaining == 0 {
+            c.debt
+        } else {
+            paid.min(c.debt)
+        };
+        c.debt -= cleared;
+        storage::set_pending_debt(e, &c.asset, storage::pending_debt(e, &c.asset) - cleared);
+        if c.remaining == 0 {
+            c.status = ClaimStatus::Settled;
+            let mut ids = storage::pending(e, &c.asset);
+            if let Some(i) = ids.first_index_of(c.id) {
+                ids.remove(i);
+                storage::set_pending(e, &c.asset, &ids);
+            }
         }
+        storage::set_claim(e, c);
 
         Settled {
             claim_id: c.id,
             paid,
             nav,
             forced,
+            remaining: c.remaining,
         }
         .publish(e);
-        MarketCallbackClient::new(e, &c.market).on_redemption_settled(&c.id, &paid);
+        MarketCallbackClient::new(e, &c.market).on_redemption_settled(&c.id, &paid, &c.remaining);
     }
 }
 

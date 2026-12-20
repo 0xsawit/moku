@@ -16,8 +16,16 @@ use crate::sources;
 use crate::storage;
 use crate::types::{AssetCfg, Quote, SourceReading, SourceStatus};
 
+#[derive(Clone)]
+pub struct Price {
+    pub safe: i128,
+    /// `safe` before the closed-market haircut.
+    pub fair: i128,
+    pub timestamp: u64,
+}
+
 pub struct Evaluation {
-    pub result: Result<PriceData, OracleError>,
+    pub result: Result<Price, OracleError>,
     pub readings: Vec<SourceReading>,
     pub market_open: bool,
     pub used: u32,
@@ -43,19 +51,22 @@ pub fn evaluate(e: &Env, asset: &Asset) -> Evaluation {
             None => Err(OracleError::AssetNotSupported),
         };
         eval.result = quote_price.and_then(|q| {
-            let quoted = price
-                .price
-                .checked_mul(PRICE_SCALE)
-                .map(|prod| prod / q.price)
-                .filter(|&p| p > 0)
-                .ok_or(OracleError::InvalidPrice)?;
-            Ok(PriceData {
-                price: quoted,
+            Ok(Price {
+                safe: in_quote(price.safe, q.safe)?,
+                fair: in_quote(price.fair, q.fair)?,
                 timestamp: price.timestamp.min(q.timestamp),
             })
         });
     }
     eval
+}
+
+fn in_quote(price: i128, quote: i128) -> Result<i128, OracleError> {
+    price
+        .checked_mul(PRICE_SCALE)
+        .map(|prod| prod / quote)
+        .filter(|&p| p > 0)
+        .ok_or(OracleError::InvalidPrice)
 }
 
 /// USD price from this asset's own sources.
@@ -88,7 +99,7 @@ fn read_all(e: &Env, asset: &Asset, cfg: &AssetCfg, now: u64) -> Vec<SourceReadi
 fn aggregate_open(
     cfg: &AssetCfg,
     readings: &mut Vec<SourceReading>,
-) -> (Result<PriceData, OracleError>, u32) {
+) -> (Result<Price, OracleError>, u32) {
     let mut buf = [0i128; MAX_SOURCES as usize];
     let mut n = 0;
     for r in readings.iter() {
@@ -127,8 +138,9 @@ fn aggregate_open(
     }
     let price = median(&mut kept[..k]);
     (
-        Ok(PriceData {
-            price,
+        Ok(Price {
+            safe: price,
+            fair: price,
             timestamp: oldest,
         }),
         used,
@@ -140,7 +152,7 @@ fn closed_nav(
     cfg: &AssetCfg,
     readings: &mut Vec<SourceReading>,
     now: u64,
-) -> (Result<PriceData, OracleError>, u32) {
+) -> (Result<Price, OracleError>, u32) {
     let mut nav_idx = None;
     for (i, src) in cfg.sources.iter().enumerate() {
         let i = i as u32;
@@ -171,8 +183,9 @@ fn closed_nav(
             r.status = SourceStatus::Used;
             readings.set(i, r);
             (
-                Ok(PriceData {
-                    price,
+                Ok(Price {
+                    safe: price,
+                    fair: nav.price,
                     timestamp: nav.timestamp,
                 }),
                 1,
@@ -182,6 +195,7 @@ fn closed_nav(
             if r.price.is_some() {
                 r.status = match err {
                     OracleError::NavDeviant => SourceStatus::Deviant,
+                    OracleError::QuorumNotMet => SourceStatus::Ignored,
                     _ => SourceStatus::Stale,
                 };
                 readings.set(i, r);
@@ -219,9 +233,7 @@ fn validate_nav(
     if nav_stale(now, r.timestamp) {
         return Err(OracleError::NavStale);
     }
-    if !nav_agrees_with_peers(price, cfg, readings, now) {
-        return Err(OracleError::NavDeviant);
-    }
+    check_peers(price, cfg, readings, now)?;
     Ok(PriceData {
         price,
         timestamp: r.timestamp,
@@ -230,12 +242,16 @@ fn validate_nav(
 
 /// NAV pricing alone (closed market, redemptions) must agree within
 /// `max_deviation_bps` with at least half of non-NAV peers reported within 96 h.
-fn nav_agrees_with_peers(
+/// An asset that has peers needs at least one recent report.
+fn check_peers(
     nav: i128,
     cfg: &AssetCfg,
     readings: &Vec<SourceReading>,
     now: u64,
-) -> bool {
+) -> Result<(), OracleError> {
+    if cfg.sources.iter().all(|s| s.is_nav()) {
+        return Ok(());
+    }
     let mut peers = 0u32;
     let mut agreeing = 0u32;
     for (src, r) in cfg.sources.iter().zip(readings.iter()) {
@@ -251,7 +267,13 @@ fn nav_agrees_with_peers(
             agreeing += 1;
         }
     }
-    peers == 0 || agreeing >= peers.div_ceil(2)
+    if peers == 0 {
+        return Err(OracleError::QuorumNotMet);
+    }
+    if agreeing < peers.div_ceil(2) {
+        return Err(OracleError::NavDeviant);
+    }
+    Ok(())
 }
 
 fn nav_stale(now: u64, timestamp: u64) -> bool {

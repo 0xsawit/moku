@@ -481,6 +481,8 @@ fn closed_market_uses_nav_with_haircut() {
     assert!(!t.oracle.is_market_open(&t.tbill));
     let p = t.oracle.safe_price(&t.tbill);
     assert_eq!(p.price, 98 * ONE / 100); // NAV 1.00 - 2% haircut
+    let lp = t.oracle.liquidation_price(&t.tbill);
+    assert_eq!((lp.safe, lp.fair), (98 * ONE / 100, ONE));
     let d = t.oracle.price_detail(&t.tbill);
     assert_eq!(d.used, 1);
     assert!(!d.market_open);
@@ -529,6 +531,32 @@ fn closed_nav_survives_one_absurd_or_ancient_peer() {
     t.oracle.publish(&t.pub_b, &t.tbill, &3, &accrued, &now);
     assert_eq!(t.oracle.nav(&t.tbill).price, accrued);
     assert_eq!(t.oracle.safe_price(&t.tbill).price, accrued * 98 / 100);
+}
+
+#[test]
+fn nav_is_refused_when_every_publisher_is_silent() {
+    let t = setup();
+    publish_tbill(&t, ONE, ONE, ONE, MON_OPEN - HOUR);
+    t.env
+        .ledger()
+        .with_mut(|l| l.timestamp = MON_OPEN + 5 * 24 * HOUR);
+    set_usdc(&t, ONE, 100_000_000, 100_000_000);
+    let now = t.env.ledger().timestamp();
+    t.oracle.publish(&t.issuer, &t.tbill, &1, &(ONE / 2), &now);
+
+    assert_eq!(
+        t.oracle.try_safe_price(&t.tbill),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
+    assert_eq!(
+        t.oracle.try_nav(&t.tbill),
+        Err(Ok(OracleError::QuorumNotMet))
+    );
+    let d = t.oracle.price_detail(&t.tbill);
+    assert_eq!(status_of(&d, 1), SourceStatus::Ignored);
+
+    t.oracle.publish(&t.pub_a, &t.tbill, &2, &(ONE / 2), &now);
+    assert_eq!(t.oracle.nav(&t.tbill).price, ONE / 2);
 }
 
 #[test]

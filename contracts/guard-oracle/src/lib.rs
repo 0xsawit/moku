@@ -19,7 +19,7 @@ mod sources;
 mod storage;
 pub mod types;
 
-use moku_types::{Asset, OracleError, PRICE_DECIMALS, PriceData};
+use moku_types::{Asset, LiquidationPrice, OracleError, PRICE_DECIMALS, PriceData};
 use soroban_sdk::{Address, Env, Symbol, Vec, contract, contractimpl, panic_with_error};
 use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
@@ -198,7 +198,18 @@ impl GuardOracle {
     /// Manipulation-resistant price (14 dp), or an error. credit-market calls
     /// this for tTBILL and gets the price in USDC (`Quote::Asset`).
     pub fn safe_price(e: &Env, asset: Asset) -> Result<PriceData, OracleError> {
-        price::evaluate(e, &asset).result
+        price::evaluate(e, &asset).result.map(|p| PriceData {
+            price: p.safe,
+            timestamp: p.timestamp,
+        })
+    }
+
+    /// `safe_price` together with the price before the closed-market haircut.
+    pub fn liquidation_price(e: &Env, asset: Asset) -> Result<LiquidationPrice, OracleError> {
+        price::evaluate(e, &asset).result.map(|p| LiquidationPrice {
+            safe: p.safe,
+            fair: p.fair,
+        })
     }
 
     /// Latest issuer NAV in USD, at most 96 h old (redemption quotes).
@@ -212,7 +223,7 @@ impl GuardOracle {
         storage::cfg(e, &asset); // must exist; a missing quote asset is reported below
         let eval = price::evaluate(e, &asset);
         let (price, timestamp, error) = match eval.result {
-            Ok(p) => (p.price, p.timestamp, 0),
+            Ok(p) => (p.safe, p.timestamp, 0),
             Err(err) => (0, 0, err as u32),
         };
         PriceDetail {

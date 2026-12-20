@@ -94,7 +94,8 @@ const LiveAuction = ({
 	const left = end - now
 	const recovered =
 		row.healthFactor !== undefined && row.healthFactor >= HF_SCALE
-	const floor = auctionPrice(l.price, params.max_bonus_bps)
+	const floor = auctionPrice(l.fairPrice, params.max_bonus_bps)
+	const stalled = a.paused || !l.priceOk
 	const expire = () =>
 		run({
 			label: recovered ? "Close the auction" : "Send to redemption",
@@ -102,14 +103,30 @@ const LiveAuction = ({
 			build: ({ market }) => market.expire_auction({ borrower: p.address }),
 			invalidate: [keys.position(p.address), keys.claims, keys.market],
 		})
+	const toggleClock = () =>
+		run({
+			label: a.paused ? "Resume the auction" : "Pause the auction",
+			contract: "market",
+			build: ({ market }) =>
+				a.paused
+					? market.resume_auction({ borrower: p.address })
+					: market.pause_auction({ borrower: p.address }),
+			invalidate: [keys.position(p.address)],
+		})
 
 	return (
 		<section className={`glass ${styles.section}`}>
 			<div className={styles.head}>
 				<h2 className="panel-title">Live auction</h2>
-				<span className={`badge ${left > 0 ? "b-gold" : "b-bad"}`}>
+				<span
+					className={`badge ${a.paused ? "b-info" : left > 0 ? "b-gold" : "b-bad"}`}
+				>
 					<ClockIcon size={13} />
-					{left > 0 ? `${formatDuration(left)} left` : "Window ended"}
+					{a.paused
+						? "Paused"
+						: left > 0
+							? `${formatDuration(left)} left`
+							: "Window ended"}
 				</span>
 			</div>
 			<div className={styles.auction}>
@@ -143,18 +160,18 @@ const LiveAuction = ({
 					</div>
 				</div>
 			</div>
-			{l.priceOk && (
+			{!stalled && (
 				<div className={styles.chart}>
 					<div className={styles.chartHead}>
 						<span className="small muted">
 							Price per tTBILL · Dutch auction
 						</span>
 						<span className="mono small">
-							oracle {formatPrice(l.price)} → floor {formatPrice(floor)}
+							start {formatPrice(l.fairPrice)} → floor {formatPrice(floor)}
 						</span>
 					</div>
 					<AuctionChart
-						price={l.price}
+						price={l.fairPrice}
 						maxBonusBps={params.max_bonus_bps}
 						start={Number(a.start)}
 						end={end}
@@ -162,7 +179,26 @@ const LiveAuction = ({
 					/>
 				</div>
 			)}
-			{(left <= 0 || recovered) && (
+			{stalled && !recovered && (
+				<div className={styles.expire}>
+					<span className="small muted">
+						{!a.paused
+							? "Nobody can bid without a safe price. Anyone can stop the clock."
+							: l.priceOk
+								? "Bids are possible again. Anyone can restart the auction with a full window."
+								: "The auction waits for a safe price."}
+					</span>
+					<button
+						type="button"
+						className="btn btn-md"
+						disabled={busy || (a.paused && !l.priceOk)}
+						onClick={() => void toggleClock()}
+					>
+						{a.paused ? "Resume auction" : "Pause auction"}
+					</button>
+				</div>
+			)}
+			{(recovered || (left <= 0 && !stalled)) && (
 				<div className={styles.expire}>
 					<span className="small muted">
 						{recovered
@@ -312,7 +348,7 @@ const Queue = ({ l }: { l: Liquidator }) => {
 				return (
 					<div key={String(claim.id)} className={styles.claim}>
 						<AddressChip address={claim.borrower} />
-						<span className="mono">{formatToken(claim.amount)} tTBILL</span>
+						<span className="mono">{formatToken(claim.remaining)} tTBILL</span>
 						{quote !== undefined && (
 							<span className="mono small dim">≈ {formatUsd(quote)}</span>
 						)}

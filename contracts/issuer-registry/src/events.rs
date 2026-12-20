@@ -14,6 +14,15 @@ pub struct IssuerRegistered {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IssuerRotated {
+    #[topic]
+    pub asset: Address,
+    pub old_issuer: Address,
+    pub new_issuer: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BondPosted {
     #[topic]
     pub asset: Address,

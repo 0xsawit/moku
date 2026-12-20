@@ -1,9 +1,10 @@
 # Moku contract interface spec
 
-Status: **v0.9 (2026-12-19)**. All four contracts are implemented: guard-oracle,
+Status: **v0.10 (2026-12-20)**. All four contracts are implemented: guard-oracle,
 issuer-registry and the borrow path (PR #4), then redemption-queue, the Dutch auction,
 the redemption fallback and `reconcile` (v0.5), then the fixes from the 2026-12-16
-audit (v0.6) and the 2026-12-19 reviews (v0.7, v0.8, v0.9). Where the code differs from this text, see section 8. Decisions Harun made
+audit (v0.6), the 2026-12-19 reviews (v0.7, v0.8, v0.9) and the 2026-12-20 review (v0.10).
+The testnet deployment runs v0.10 (commit `8518c88`). Where the code differs from this text, see section 8. Decisions Harun made
 on 2026-12-15 are marked **Decided**; the rest use the stated defaults (section 7).
 
 Sources: build plan (Claude Doc "Rencana build"), PRD EN (Claude Doc "PRD: Moku"),
@@ -45,12 +46,12 @@ One isolated market: **tTBILL collateral in, tUSDC debt out, one issuer.**
 
 | Actor | Contract calls |
 |---|---|
-| Moku admin (owner) | `__constructor`, `set_*` wiring, oracle source config, pause |
+| Moku admin (owner) | `__constructor`, `set_*` wiring, oracle source config, pause, registry `rotate_issuer` (v0.10) |
 | Issuer | registry `register_issuer`, `post_bond`, `set_liquidator`, `set_risk_params`; oracle `publish_nav`; queue `settle`; market `set_position_frozen`, `reconcile` (v0.7); SAC `set_authorized`, `clawback` (outside Moku) |
 | Mock publishers | oracle `publish` |
 | Supplier | market `supply`, `withdraw_supply` |
 | Borrower | market `deposit_collateral`, `borrow`, `repay`, `withdraw_collateral` |
-| Anyone / keeper | market `start_auction`, `expire_auction`, `accrue` |
+| Anyone / keeper | market `start_auction`, `expire_auction`, `accrue`, `pause_auction`, `resume_auction`, `report_clawback`, `force_reconcile` (v0.10); queue `force_settle` |
 | Approved liquidator | market `bid` |
 
 ---
@@ -208,6 +209,7 @@ fn publish(e, publisher: Address, asset: Asset, source_id: u32, price: i128, tim
 
 // --- reads used by credit-market ---
 fn safe_price(e, asset: Asset) -> Result<PriceData, OracleError>;
+fn liquidation_price(e, asset: Asset) -> Result<LiquidationPrice, OracleError>; // v0.10: { safe, fair }; fair = safe before the closed-market haircut
 fn price_detail(e, asset: Asset) -> PriceDetail;   // never errors; for the Oracle monitor UI
 fn is_market_open(e, asset: Asset) -> bool;
 
@@ -229,7 +231,7 @@ fn price(e, asset: Asset, timestamp: u64) -> Option<PriceData>;  // None (no his
 3. If market **closed** (`hours` set and outside window, or `force_closed`):
    take the latest NAV reading, require age <= 96 h (closed NAV max age, decided),
    and (v0.8) within `max_deviation_bps` of at least half of the non-NAV peers that
-   reported within the last 96 h (`NavDeviant` otherwise; skipped when none has);
+   reported within the last 96 h (`NavDeviant` otherwise; `QuorumNotMet` when none has, v0.10; skipped for an asset with only a NAV source);
    return `nav * (10_000 - closed_haircut_bps) / 10_000`. No quorum needed.
 4. If open: median of fresh readings; drop readings with
    `|p - median| * 10_000 / median > max_deviation_bps` (`Deviant`); recompute median
@@ -301,20 +303,22 @@ Keyed by **collateral asset**, so one registry can serve many issuers later.
 fn __constructor(e, owner: Address, bond_token: Address);
 
 // --- admin ---
-fn set_market(e, asset: Address, market: Address);          // only_owner; QueuePending when replacing a market while the queue has pending claims (v0.8)
+fn set_market(e, asset: Address, market: Address);          // only_owner; QueuePending when replacing a market while the queue has pending claims (v0.8), MarketHasDebt while the old market has open loans (v0.10)
 fn set_redemption_queue(e, asset: Address, queue: Address) -> Result<(), RegistryError>; // only_owner (v0.6), also before registration; QueuePending while the old queue has pending claims (v0.7)
 fn set_active(e, asset: Address, active: bool);             // only_owner (kill switch)
+fn rotate_issuer(e, asset: Address, new_issuer: Address) -> Result<(), RegistryError>; // only_owner (v0.10); new_issuer must be the SAC admin (NotAssetIssuer)
 
 // --- issuer ---
 fn register_issuer(e, issuer: Address, asset: Address, name: String,
                    redemption_queue: Address, params: RiskParams, bond: i128);
 //   issuer.require_auth(); checks issuer == StellarAssetClient(asset).admin()
 //   (SAC admin defaults to the classic issuer; if the issuer later hands the admin role
-//   to a contract with set_admin, register with that address instead)
+//   to another address with set_admin, the Moku admin calls rotate_issuer, and oracle
+//   set_asset with the new asset_admin and NAV publisher)
 //   redemption_queue must be the admin-wired queue (QueueNotApproved, v0.6)
 //   transfers `bond` tUSDC issuer -> registry; bond >= params.min_bond
 fn post_bond(e, asset: Address, amount: i128);              // top up; issuer only (default)
-fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond; IssuerInactive when inactive, QueuePending while the queue has pending claims (v0.9)
+fn withdraw_bond(e, asset: Address, amount: i128);          // issuer; only excess above min_bond; IssuerInactive when inactive, QueuePending while the queue has pending claims (v0.9), ClawbackPending while the market has an unreconciled clawback (v0.10)
 fn set_risk_params(e, asset: Address, params: RiskParams);  // issuer; validates ranges; one-way rules below
 fn admin_set_risk_params(e, asset: Address, params: RiskParams); // only_owner; may raise LTV/threshold
 fn set_liquidator(e, asset: Address, who: Address, allowed: bool); // issuer
@@ -331,11 +335,13 @@ fn risk_params(e, asset: Address) -> RiskParams;
 fn is_liquidator(e, asset: Address, who: Address) -> bool;
 fn bond_balance(e, asset: Address) -> i128;
 fn bond_ok(e, asset: Address) -> bool;                      // active && bond >= min_bond
+fn bond_covers(e, asset: Address, market: Address) -> bool; // bond_ok && market is Market(asset); what credit-market checks (v0.10)
 ```
 
 Param validation in `set_risk_params`: `max_ltv < liq_threshold <= 9500`,
 `close_factor in 1..=10_000`, `max_bonus <= 2000`, `auction_window in 60..=86_400`,
-`redemption_fee <= 500`, `settle_deadline in 60..=2_592_000` (30 days). One-way rules for the issuer (`ParamIncreaseNeedsAdmin`
+`redemption_fee <= 500`, `settle_deadline in 60..=2_592_000` (30 days), and (v0.10)
+`liq_threshold * (10_000 + max_bonus) <= 10_000^2`. One-way rules for the issuer (`ParamIncreaseNeedsAdmin`
 otherwise; the other way goes through `admin_set_risk_params`, only_owner):
 
 - Decided 2026-12-15: `max_ltv_bps` and `liq_threshold_bps` may only go **down**,
@@ -356,6 +362,7 @@ otherwise; the other way goes through `admin_set_risk_params`, only_owner):
 | `bond_drawn` | asset, to | amount, new_balance |
 | `liquidator_set` | asset, who | allowed |
 | `params_set` | asset | RiskParams |
+| `issuer_rotated` (v0.10) | asset | old_issuer, new_issuer |
 
 ### Errors (`RegistryError`)
 
@@ -374,6 +381,8 @@ otherwise; the other way goes through `admin_set_risk_params`, only_owner):
 | 11 | `QueueNotApproved` (v0.6) |
 | 12 | `RecipientNotMarket` (v0.6) |
 | 13 | `QueuePending` (v0.7) |
+| 14 | `ClawbackPending` (v0.10) |
+| 15 | `MarketHasDebt` (v0.10) |
 
 ---
 
@@ -398,6 +407,7 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
     pub debt_shares: i128,       // debt = debt_shares * borrow_index / 1e12
     pub status: PositionStatus,
     pub frozen: bool,            // issuer freeze flag (per position, not SAC)
+    pub frozen_at: u64,          // when the flag was set, 0 while not frozen (v0.10)
 }
 
 #[contracttype] pub struct Auction {
@@ -405,6 +415,7 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
     pub end: u64,                  // start + auction_window
     pub max_repay: i128,           // close_factor * debt at start
     pub repaid: i128,
+    pub paused: bool,              // clock stopped while nobody can bid (v0.10)
 }
 
 #[contracttype] pub struct MarketState {
@@ -447,6 +458,7 @@ tUSDC. Holds the Dutch auction, redemption fallback and circuit breaker.
 | `Config` | instance | collateral SAC, debt SAC, oracle, registry, redemption queue, `RateModel` |
 | `State` | instance | `MarketState` |
 | `Paused` | instance | `bool` |
+| `ShortfallSince` | instance | `u64`, when `report_clawback` first saw the open clawback (v0.10) |
 | `Position(Address)` | persistent | `Position` |
 | OZ fungible keys (balances, allowances, total supply, metadata) | persistent / instance | mkUSDC share token, managed by `stellar-tokens` |
 | `Auction(Address borrower)` | persistent | `Auction` |
@@ -491,14 +503,21 @@ fn start_auction(e, borrower: Address);        // anyone; requires HF < 1
 fn current_bonus_bps(e, borrower: Address) -> u32;
 fn bid(e, liquidator: Address, borrower: Address, repay: i128) -> i128; // returns tTBILL out
 fn expire_auction(e, borrower: Address) -> u64; // anyone; after end; returns claim_id
+fn pause_auction(e, borrower: Address);         // anyone, only while nobody can bid (BiddingOpen) (v0.10)
+fn resume_auction(e, borrower: Address) -> Auction; // anyone, once bids are possible; full new window (v0.10)
 
 // --- redemption callback ---
-fn on_redemption_settled(e, claim_id: u64, usdc_amount: i128);   // queue.require_auth()
+fn on_redemption_settled(e, claim_id: u64, usdc_amount: i128, collateral_left: i128);   // queue.require_auth(); collateral_left > 0: partial payment (v0.10)
 
 // --- circuit breaker ---
 fn set_position_frozen(e, borrower: Address, frozen: bool);
 //   registry.issuer_info(collateral).issuer.require_auth(); emits position_frozen
+//   v0.10: freezing ends a running auction; no unfreeze while a clawback is unreconciled
 fn reconcile(e, borrower: Address);           // issuer (v0.7); see below
+fn report_clawback(e) -> i128;                // anyone (v0.10); starts the force_reconcile deadline
+fn force_reconcile(e, borrower: Address) -> i128; // anyone, settle_deadline_secs after the report, only for a
+                                              // position the issuer flagged frozen before it (v0.10)
+fn clawback_shortfall(e) -> i128;             // booked_collateral - SAC balance, at least 0 (v0.10)
 
 // --- keeper / views ---
 fn accrue(e);
@@ -524,7 +543,10 @@ fn auction(e, borrower: Address) -> Option<Auction>;
    Also verified on testnet: transfers into an unauthorized contract fail with SAC
    error `#11`, so `deposit_collateral` checks `authorized(market)` and
    `authorized(borrower)` first and returns a clear Moku error instead.
-3. `registry.bond_ok(collateral)` required for `deposit_collateral` and `borrow`
+   While `clawback_shortfall() > 0`, `withdraw_collateral`, `start_auction`, `bid` and
+   `expire_auction` revert with `ClawbackPending` (v0.10): the tTBILL left in the market may
+   belong to someone else.
+3. `registry.bond_covers(collateral, market)` required for `deposit_collateral` and `borrow`
    (PRD: "no new tTBILL collateral until the issuer tops up").
 4. Price via `oracle.safe_price(Stellar(collateral))`; if it errors, `borrow`,
    `withdraw_collateral`, `start_auction`, `bid` revert with `OracleUnavailable`.
@@ -540,7 +562,7 @@ borrow_limit     = collateral_value * max_ltv_bps / 10_000
 HF               = collateral_value * liq_threshold_bps / 10_000 * 1e7 / debt
 liquidation_px   = debt * 1e14 * 10_000 / (collateral * liq_threshold_bps)
 bonus_bps(t)     = max_bonus_bps * min(t - start, window) / window     (linear 0 -> 5%)
-tTBILL out (bid) = repay * (10_000 + bonus_bps) / 10_000 * 1e14 / price
+tTBILL out (bid) = repay * (10_000 + bonus_bps) / 10_000 * 1e14 / fair_price     (v0.10: no closed-market haircut)
 ```
 
 `bid` rules: `liquidator.require_auth()`; `registry.is_liquidator(collateral, liquidator)`
@@ -556,6 +578,8 @@ any surplus after settle goes back to the borrower.
 
 `on_redemption_settled(claim_id, usdc)`: repay debt from `usdc`; surplus → borrower;
 shortfall → `registry.draw_bond(...)` (decided), and only what the bond can't cover is bad debt; status `Closed`.
+v0.10: with `collateral_left > 0` only `usdc` is booked and the rest of the debt stays `InRedemption`;
+the surplus of a frozen borrower waits in `unclaimed` until the unfreeze.
 
 ### `reconcile(borrower)` and clawback attribution  (decided 2026-12-15: option A)
 
@@ -567,7 +591,8 @@ market address does not say *whose* tTBILL was taken. Detection is easy
   borrower is frozen (`position.frozen` or SAC `authorized(borrower) == false`) and a
   shortfall exists. (Clawback from the market works even while frozen, verified on
   testnet, so the issuer flow is: freeze position, clawback from market, reconcile; since
-  v0.7 only the issuer may call `reconcile`.) Shortfall is attributed to
+  v0.7 only the issuer may call `reconcile`; v0.10 adds `force_reconcile` for anyone after a
+  deadline.) Shortfall is attributed to
   that frozen borrower: `taken = min(shortfall, position.collateral)`. No extra issuer
   call; matches demo C (freeze, then clawback, then reconcile).
 - **B. Issuer declares.** Issuer calls `registry.declare_clawback(asset, borrower, amount)`
@@ -585,12 +610,13 @@ when fully covered. If bond can't cover: remaining debt becomes bad debt
 
 | From → To | Call | When |
 |---|---|---|
-| market → oracle | `safe_price(Stellar(tTBILL))` | borrow, withdraw, auction, bid, views |
-| market → registry | `risk_params`, `bond_ok`, `is_liquidator`, `draw_bond` | most calls / bid / reconcile |
+| market → oracle | `safe_price(Stellar(tTBILL))`; `liquidation_price` in bid | borrow, withdraw, auction, bid, views |
+| market → registry | `risk_params`, `bond_covers`, `is_liquidator`, `draw_bond` | most calls / bid / reconcile |
 | market → tTBILL SAC | `authorized`, `balance`, `transfer` | guards, reconcile, move collateral |
 | market → tUSDC SAC | `transfer` | supply, withdraw, borrow, repay, bid |
 | market → queue | `enqueue` | expire_auction |
-| queue → market | `on_redemption_settled` | issuer settle |
+| queue → market | `on_redemption_settled` | issuer settle, force_settle |
+| registry → market | `total_debt`, `clawback_shortfall` | set_market, withdraw_bond (v0.10) |
 | registry → tUSDC SAC | `transfer` | bond in/out |
 | oracle → Reflector / RedStone / Chainlink | `try_lastprice` / `try_read_price_data_for_feed` / `try_latest_round` | safe_price (USDC) |
 
@@ -608,7 +634,10 @@ when fully covered. If bond can't cover: remaining debt becomes bad debt
 | `bid` | borrower, liquidator | repay, collateral_out, bonus_bps |
 | `auction_closed` | borrower | repaid_total |
 | `sent_to_redemption` | borrower | collateral, debt, claim_id |
-| `redemption_settled` | borrower | usdc, surplus, shortfall |
+| `auction_paused` (v0.10) | borrower | |
+| `auction_resumed` (v0.10) | borrower | end |
+| `redemption_settled` | borrower | usdc, surplus, shortfall, collateral_left |
+| `clawback_reported` (v0.10) | | shortfall |
 | `position_frozen` | borrower | frozen |
 | `clawback_detected` | borrower | taken, debt_covered_by_bond |
 | `bad_debt` | borrower | amount |
@@ -641,6 +670,10 @@ when fully covered. If bond can't cover: remaining debt becomes bad debt
 | 21 | `NotQueue` |
 | 22 | `UnknownClaim` |
 | 25 | `ClaimIdTaken` (v0.7) |
+| 26 | `ClawbackPending` (v0.10) |
+| 27 | `DeadlineNotReached` (v0.10) |
+| 28 | `AuctionPaused` (v0.10) |
+| 29 | `BiddingOpen` (v0.10) |
 
 ---
 
@@ -659,9 +692,11 @@ back in USDC at NAV minus fee.
     pub borrower: Address,      // for display
     pub asset: Address,         // tTBILL
     pub amount: i128,           // tTBILL
+    pub remaining: i128,        // tTBILL nobody has paid for yet (v0.10)
+    pub debt: i128,             // borrower debt the market still waits for (v0.10)
     pub created: u64,
     pub status: ClaimStatus,
-    pub paid: i128,             // tUSDC paid at settle
+    pub paid: i128,             // tUSDC paid so far
     pub forced: bool,           // true when paid from the bond via force_settle
 }
 ```
@@ -675,6 +710,7 @@ back in USDC at NAV minus fee.
 | `NextId` | instance | `u64` |
 | `Claim(u64)` | persistent | `Claim` |
 | `AllowedMarket(Address)` | persistent | `bool` |
+| `PendingDebt(Address asset)` | persistent | `i128`, sum of `Claim.debt` over pending claims (v0.10) |
 
 ### Functions
 
@@ -682,20 +718,22 @@ back in USDC at NAV minus fee.
 fn __constructor(e, owner: Address, registry: Address, oracle: Address, pay_token: Address);
 fn set_market(e, market: Address, allowed: bool);     // only_owner
 
-fn enqueue(e, market: Address, borrower: Address, asset: Address, amount: i128) -> u64;
+fn enqueue(e, market: Address, borrower: Address, asset: Address, amount: i128, debt: i128) -> u64;
 //   market.require_auth() and AllowedMarket; tTBILL already transferred in by market
 fn quote(e, claim_id: u64) -> i128;
-//   amount * NAV * (10_000 - redemption_fee_bps) / 10_000; NAV from oracle
+//   remaining * NAV * (10_000 - redemption_fee_bps) / 10_000; NAV from oracle
 //   uses the latest issuer NAV reading in USD (redemption is at NAV, no closed-market haircut)
 fn settle(e, claim_id: u64);
 //   issuer (registry.issuer_info(asset).issuer).require_auth()
-//   pays quote() tUSDC issuer -> market, tTBILL queue -> issuer,
-//   calls market.on_redemption_settled(claim_id, paid)
+//   pays quote() tUSDC issuer -> market, burns the remaining tTBILL,
+//   calls market.on_redemption_settled(claim_id, paid, 0)
 fn force_settle(e, claim_id: u64);
 //   anyone; requires now >= claim.created + settle_deadline_secs and status Pending
-//   paid = registry.draw_bond(queue, asset, quote(), market)  (may be < quote if bond is short)
-//   tTBILL queue -> issuer (the issuer paid through its bond, so it gets the collateral)
-//   calls market.on_redemption_settled(claim_id, paid); status Settled, forced = true
+//   due = quote(), but only min(quote, claim.debt) while other pending claims have debt (v0.10)
+//   paid = registry.draw_bond(queue, asset, due, market)  (may be < due if bond is short)
+//   burns ceil(remaining * paid / quote) tTBILL (v0.10); calls
+//   market.on_redemption_settled(claim_id, paid, remaining); forced = true
+//   Settled once nothing remains, otherwise still Pending for settle / force_settle
 fn claim(e, claim_id: u64) -> Claim;
 fn pending(e, asset: Address) -> Vec<u64>;            // small list, fine for demo
 ```
@@ -709,7 +747,7 @@ never wait on the issuer forever.
 | Event | Topics | Data |
 |---|---|---|
 | `enqueued` | claim_id, market | borrower, amount |
-| `settled` | claim_id | paid, nav, forced |
+| `settled` | claim_id | paid, nav, forced, remaining |
 
 ### Errors (`QueueError`)
 
@@ -721,6 +759,9 @@ never wait on the issuer forever.
 | 4 | `NavUnavailable` |
 | 5 | `NotIssuer` |
 | 6 | `DeadlineNotReached` |
+| 7 | `InvalidAmount` |
+| 8 | `BondEmpty` (v0.10) |
+| 9 | `OtherClaimsFirst` (v0.10) |
 
 ---
 
@@ -882,3 +923,21 @@ is about 686 tUSDC instead of 700. The first-borrow script borrows 650 so it wor
 | market `borrow`, `bid`, `expire_auction`, `claim_reserves`, `total_assets` | `borrow_cap` ignored `in_redemption` and used unchecked `+`; `bid` on remaining dust collateral failed `InvalidAmount` when `borrow_index > 1e12`; `expire_auction` refused closing recovered/zero-debt auctions when frozen; `claim_reserves` raised `InvalidAmount` when `amount > cash` | counts `in_redemption` toward `borrow_cap` with `saturating_add`; handles full-collateral buyouts in `bid` directly via `collect_repay` and exact `debt - repay` bad-debt accounting; lets `expire_auction` close recovered/emptied auctions even while frozen; raises `InsufficientLiquidity` (9) when `claim_reserves` exceeds idle cash; clamps `total_assets >= 0` | closes `borrow_cap` bypass via queued redemptions, unblocks dust-collateral auction buyouts so market price gaps don't fall onto the issuer bond, and aligns error codes with UI messages |
 | oracle `closed_nav` & `config`; queue `quote_at` & `Pending` | `closed_nav` haircut could overflow `i128` on extreme NAV; `config` accepted `weekdays_mask == 0`, `max_age_secs == 0`, and `decimals > 38`; queue `quote_at` panicked on `amount * nav` overflow (blocking `force_settle` fallback to `enqueue_nav`); empty `Pending` vec stayed stored | overflow-free haircut math in `closed_nav`; rejects zero weekday mask, zero max age, and `decimals > 38` as `InvalidConfig`; checked `try_quote_at` in queue (`NavUnavailable` on overflow, automatic fallback to `enqueue_nav` in `force_settle`); removes `Pending(asset)` key when empty | preserves `price_detail` never-fail guarantee and ensures a poisoned live NAV can never DoS `force_settle` bond recovery |
 | contracts comments & ABI docstrings | verbose multi-paragraph `///` docstrings bloated `contractspecv0` Wasm metadata; dated audit/decision notes lived inline | concise `///` specs on ABI items, internal rationale in `//` comments, shared `set_persistent_flag` helper | cleaner source and smaller compiled `.wasm` binaries with identical XDR ABI |
+
+### v0.10: fixes from the 2026-12-20 review
+
+| Where | Before | Now | Why |
+|---|---|---|---|
+| queue `enqueue` | `enqueue_nav` was 0 without a valid NAV | falls back to `safe_price` | `force_settle` failed with `NavUnavailable` for as long as the issuer kept its NAV stale or off, so the bond never paid |
+| queue `force_settle`, market `on_redemption_settled` | burned the whole claim and closed it, whatever the bond paid | burns `ceil(remaining * paid / quote)`; the rest of the claim and its debt stay pending; `BondEmpty` (8) when the bond pays nothing | suppliers wrote off debt while collateral worth more was destroyed, and defaulting cost the issuer less than settling |
+| queue `force_settle` | drew the full quote, surplus included | while other pending claims have debt, draws at most the claim's own debt (`OtherClaimsFirst`, 9, when none is left) | the bond paid one borrower's surplus and then ran out before another claim's debt |
+| market `withdraw_collateral`, `start_auction`, `bid`, `expire_auction` | checked only the position's booked collateral | `ClawbackPending` (26) while the market holds less tTBILL than it booked | after a clawback, an unfrozen borrower could withdraw someone else's tTBILL |
+| market `report_clawback`, `force_reconcile` | only the issuer could reconcile, with no deadline | anyone reports; after `settle_deadline_secs` anyone can reconcile a position flagged frozen before the report; no unfreeze while the clawback is open | an issuer that clawed back and went silent kept its bond, and the debt stayed in `share_price` |
+| market redemption surplus, `claim_surplus` | paid to frozen borrowers | held in `unclaimed` until the unfreeze | a frozen position is meant to take nothing out |
+| market auctions | the clock ran while bids were blocked | a freeze ends the auction; `pause_auction` / `resume_auction` for outages, with a full new window | all collateral could go to the queue without liquidators having a chance to bid |
+| market `bid`, oracle `liquidation_price` | paid out at `safe_price`, after the closed-market haircut | pays out at the price without the haircut; the haircut only counts for health and borrow limits | liquidators got about 2% on top of the bonus while the market was closed |
+| registry `withdraw_bond` | checked only for pending claims | also `ClawbackPending` (14) while the market has an unreconciled clawback | the issuer could claw back, shrink the bond and only then reconcile |
+| registry `set_market`, `bond_covers` | only refused pending claims; `bond_ok` was keyed by asset | `MarketHasDebt` (15) while the old market has open loans; a market that isn't wired can't take collateral or lend | the old market's loans lost the bond while it kept lending |
+| registry `rotate_issuer` | the issuer address could never change | the admin moves it to the current SAC admin | a leaked issuer key kept control of the bond, the allowlist and freezes |
+| registry risk params | threshold and bonus checked separately | also `liq_threshold * (10_000 + max_bonus) <= 10_000^2` | a 95% threshold with a 20% bonus made every liquidation create bad debt |
+| oracle closed market and `nav()` | a NAV with no recent peer was accepted | `QuorumNotMet` when the asset has other sources and none reported within 96 h | the issuer's NAV alone set prices and redemption quotes |

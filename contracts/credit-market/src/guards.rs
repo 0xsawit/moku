@@ -4,11 +4,15 @@
 //! locked (the SAC refuses to send it), so collateral moves stop with
 //! `MarketFrozen`. Repay is never blocked.
 
-use moku_types::{Asset, IssuerInfo, OracleClient, RegistryClient, RiskParams};
-use soroban_sdk::{Address, Env, token::StellarAssetClient};
+use moku_types::{Asset, IssuerInfo, LiquidationPrice, OracleClient, RegistryClient, RiskParams};
+use soroban_sdk::{
+    Address, Env,
+    token::{StellarAssetClient, TokenClient},
+};
 
 use crate::errors::MarketError;
-use crate::types::{Config, Position, PositionStatus};
+use crate::storage;
+use crate::types::{Config, MarketState, Position, PositionStatus};
 
 pub fn is_authorized(e: &Env, token: &Address, who: &Address) -> bool {
     // try_: an account without a trustline errors instead of returning false
@@ -45,6 +49,22 @@ pub fn not_frozen_for_liquidation(e: &Env, cfg: &Config, p: &Position) -> Result
     Ok(())
 }
 
+/// tTBILL the issuer clawed back from the market that no position has absorbed yet.
+pub fn shortfall(e: &Env, cfg: &Config, s: &MarketState) -> i128 {
+    let held = TokenClient::new(e, &cfg.collateral).balance(&e.current_contract_address());
+    (s.booked_collateral - held).max(0)
+}
+
+/// All collateral shares one balance, so until `reconcile` books a clawback,
+/// tTBILL leaving the market may belong to another borrower.
+pub fn no_shortfall(e: &Env, cfg: &Config, s: &MarketState) -> Result<(), MarketError> {
+    if shortfall(e, cfg, s) > 0 {
+        return Err(MarketError::ClawbackPending);
+    }
+    storage::clear_shortfall_since(e);
+    Ok(())
+}
+
 pub fn active(p: &Position) -> Result<(), MarketError> {
     if p.status == PositionStatus::Active {
         Ok(())
@@ -53,9 +73,11 @@ pub fn active(p: &Position) -> Result<(), MarketError> {
     }
 }
 
-/// Issuer registered, active, and bonded above `min_bond`.
+/// Issuer registered, active, and bonded above `min_bond` for this market.
 pub fn bond_ok(e: &Env, cfg: &Config) -> Result<(), MarketError> {
-    if RegistryClient::new(e, &cfg.registry).bond_ok(&cfg.collateral) {
+    if RegistryClient::new(e, &cfg.registry)
+        .bond_covers(&cfg.collateral, &e.current_contract_address())
+    {
         Ok(())
     } else {
         Err(MarketError::BondInsufficient)
@@ -77,4 +99,25 @@ pub fn price(e: &Env, cfg: &Config) -> Result<i128, MarketError> {
         Ok(Ok(p)) if p.price > 0 => Ok(p.price),
         _ => Err(MarketError::OracleUnavailable),
     }
+}
+
+pub fn liquidation_price(e: &Env, cfg: &Config) -> Result<LiquidationPrice, MarketError> {
+    match OracleClient::new(e, &cfg.oracle)
+        .try_liquidation_price(&Asset::Stellar(cfg.collateral.clone()))
+    {
+        Ok(Ok(p)) if p.safe > 0 && p.fair > 0 => Ok(p),
+        _ => Err(MarketError::OracleUnavailable),
+    }
+}
+
+/// Fails while nobody could bid on this position.
+pub fn bidding_open(
+    e: &Env,
+    cfg: &Config,
+    p: &Position,
+    s: &MarketState,
+) -> Result<(), MarketError> {
+    not_frozen_for_liquidation(e, cfg, p)?;
+    no_shortfall(e, cfg, s)?;
+    price(e, cfg).map(|_| ())
 }
