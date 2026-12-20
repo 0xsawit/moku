@@ -15,7 +15,7 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 | `contracts/redemption-queue` | Unsold collateral waits here until the issuer buys it back at NAV minus a fee; after the deadline anyone can make the issuer bond pay (`force_settle`) |
 | `scripts/testnet/` | Deploy + seed testnet, refresh prices, run the first borrow |
 | `scripts/demo/` | `npm run demo`: the three demo scenarios on testnet |
-| `deployments/` | Testnet contract IDs and tx hashes |
+| `deployments/` | Testnet contract IDs (`testnet.json`). Tx hashes of each deploy/demo run go to `testnet-txs.log` on the machine that ran it (gitignored) and are printed by `npm run demo` |
 | `app/` | React + Vite frontend |
 | `app-lib/` | Shared frontend lib; generated contract clients land in `app-lib/clients/` |
 | `scaffold.yml` | Which contracts to build, deploy and generate clients for, per network |
