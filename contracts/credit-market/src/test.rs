@@ -942,6 +942,29 @@ fn silent_issuer_is_paid_for_by_the_bond() {
 }
 
 #[test]
+fn bond_pays_when_the_issuer_nav_was_already_invalid_at_enqueue() {
+    let t = setup();
+    t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
+    t.market.borrow(&t.borrower, &(650 * UNIT));
+    advance(&t, 1);
+    // the publishers see 0.80 while the issuer leaves its NAV at 1.00
+    let now = t.env.ledger().timestamp();
+    let asset = Asset::Stellar(t.tbill.address.clone());
+    for (publisher, id) in [(&t.pub_a, 2), (&t.pub_b, 3)] {
+        t.oracle
+            .publish(publisher, &asset, &id, &(80 * ONE / 100), &now);
+    }
+    t.market.start_auction(&t.liq, &t.borrower);
+    advance(&t, 120);
+    let claim = t.market.expire_auction(&t.borrower);
+    assert!(t.oracle.try_nav(&asset).is_err());
+
+    advance(&t, 300);
+    assert_eq!(t.queue.force_settle(&claim), 796 * UNIT);
+    assert_eq!(t.market.state().in_redemption, 0);
+}
+
+#[test]
 fn queue_with_pending_claims_cannot_be_replaced() {
     let t = setup();
     let (claim, _) = expire_unsold(&t, 80 * ONE / 100);

@@ -19,7 +19,8 @@ pub struct Claim {
     pub status: ClaimStatus,
     pub paid: i128,
     pub forced: bool,
-    /// NAV (USD, 14 dp) at enqueue time; fallback for `force_settle` if live NAV is unavailable.
+    /// NAV (or `safe_price` without a valid NAV) at enqueue time, 14 dp; used by
+    /// `force_settle` when there is no live NAV.
     pub enqueue_nav: i128,
 }
 

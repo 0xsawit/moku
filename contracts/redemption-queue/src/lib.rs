@@ -101,6 +101,7 @@ impl RedemptionQueue {
             paid: 0,
             forced: false,
             enqueue_nav: Self::fresh_nav(e, &cfg, &asset)
+                .or_else(|| Self::safe_price(e, &cfg, &asset))
                 .filter(|&n| try_quote_at(amount, n, 0).is_some())
                 .unwrap_or(0),
         };
@@ -212,6 +213,13 @@ impl RedemptionQueue {
     /// Issuer NAV in USD (14 dp), at most 96 h old; `None` if there is none.
     fn fresh_nav(e: &Env, cfg: &QueueConfig, asset: &Address) -> Option<i128> {
         match OracleClient::new(e, &cfg.oracle).try_nav(&Asset::Stellar(asset.clone())) {
+            Ok(Ok(p)) if p.price > 0 => Some(p.price),
+            _ => None,
+        }
+    }
+
+    fn safe_price(e: &Env, cfg: &QueueConfig, asset: &Address) -> Option<i128> {
+        match OracleClient::new(e, &cfg.oracle).try_safe_price(&Asset::Stellar(asset.clone())) {
             Ok(Ok(p)) if p.price > 0 => Some(p.price),
             _ => None,
         }
