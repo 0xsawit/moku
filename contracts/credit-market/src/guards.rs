@@ -109,3 +109,15 @@ pub fn liquidation_price(e: &Env, cfg: &Config) -> Result<LiquidationPrice, Mark
         _ => Err(MarketError::OracleUnavailable),
     }
 }
+
+/// Fails while nobody could bid on this position.
+pub fn bidding_open(
+    e: &Env,
+    cfg: &Config,
+    p: &Position,
+    s: &MarketState,
+) -> Result<(), MarketError> {
+    not_frozen_for_liquidation(e, cfg, p)?;
+    no_shortfall(e, cfg, s)?;
+    price(e, cfg).map(|_| ())
+}

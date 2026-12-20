@@ -871,6 +871,62 @@ fn frozen_or_unpriced_positions_are_not_auctioned() {
 }
 
 #[test]
+fn freezing_a_position_ends_its_auction() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    t.market.set_position_frozen(&t.borrower, &true);
+    assert_eq!(t.market.auction(&t.borrower), None);
+    advance(&t, 3_600);
+    t.market.set_position_frozen(&t.borrower, &false);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::NoAuction)
+    );
+
+    let a = t.market.start_auction(&t.liq, &t.borrower);
+    assert_eq!(a.end, t.env.ledger().timestamp() + 120);
+    assert_eq!(t.market.current_bonus_bps(&t.borrower), 0);
+}
+
+#[test]
+fn auction_gets_a_full_window_after_an_outage() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    t.market.start_auction(&t.liq, &t.borrower);
+    assert_eq!(
+        t.market.try_pause_auction(&t.borrower),
+        err(MarketError::BiddingOpen)
+    );
+
+    advance(&t, 27 * 3_600); // every price is stale
+    t.market.pause_auction(&t.borrower);
+    assert_eq!(
+        t.market.try_resume_auction(&t.borrower),
+        err(MarketError::OracleUnavailable)
+    );
+
+    set_prices(&t, ONE, 80 * ONE / 100);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::AuctionPaused)
+    );
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &UNIT),
+        err(MarketError::AuctionPaused)
+    );
+    let a = t.market.resume_auction(&t.borrower);
+    assert_eq!(a.end, t.env.ledger().timestamp() + 120);
+    assert_eq!(t.market.current_bonus_bps(&t.borrower), 0);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::AuctionNotEnded)
+    );
+    advance(&t, 120);
+    assert_eq!(t.market.expire_auction(&t.borrower), 1);
+}
+
+#[test]
 fn unauthorized_borrower_sac_cannot_block_liquidation() {
     let t = setup();
     open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
@@ -1502,7 +1558,7 @@ fn in_redemption_debt_counts_toward_borrow_cap_and_huge_borrow_will_not_panic() 
 }
 
 #[test]
-fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_closes() {
+fn dust_collateral_buyout_succeeds_after_accrual_and_repaid_auction_closes_while_frozen() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));
     t.market.borrow(&t.borrower, &(700 * UNIT));
@@ -1529,7 +1585,7 @@ fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_close
     assert_eq!(t.market.debt_of(&t.borrower), 0);
     assert_eq!(t.market.auction(&t.borrower), None);
 
-    // Frozen borrower who repays in full during an auction can still have the dead auction closed
+    // A borrower who repays in full while the market is frozen can still have the dead auction closed
     t.registry.post_bond(&t.tbill.address, &(1_000 * UNIT));
     let other = Address::generate(&t.env);
     t.tbill.set_authorized(&other, &true);
@@ -1541,12 +1597,11 @@ fn dust_collateral_buyout_succeeds_after_accrual_and_frozen_repaid_auction_close
     advance(&t, 1);
     set_prices(&t, ONE, 80 * ONE / 100);
     t.market.start_auction(&t.liq, &other);
-    t.market.set_position_frozen(&other, &true);
+    t.tbill.set_authorized(&t.market.address, &false);
     t.usdc.mint(&other, &(10 * UNIT));
     t.market.repay(&other, &other, &(710 * UNIT));
     assert_eq!(t.market.expire_auction(&other), 0);
-    let pos = t.market.position(&other);
-    assert_eq!((pos.status, pos.frozen), (PositionStatus::Active, true));
+    assert_eq!(t.market.position(&other).status, PositionStatus::Active);
 }
 
 #[test]

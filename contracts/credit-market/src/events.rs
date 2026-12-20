@@ -96,6 +96,21 @@ pub struct Bid {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuctionPaused {
+    #[topic]
+    pub borrower: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuctionResumed {
+    #[topic]
+    pub borrower: Address,
+    pub end: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuctionClosed {
     #[topic]
     pub borrower: Address,

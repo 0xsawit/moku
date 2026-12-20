@@ -38,4 +38,8 @@ pub enum MarketError {
     ClawbackPending = 26,
     /// `force_reconcile` before the issuer's deadline.
     DeadlineNotReached = 27,
+    /// Bids were blocked; `resume_auction` restarts the window.
+    AuctionPaused = 28,
+    /// `pause_auction` while bids are possible.
+    BiddingOpen = 29,
 }

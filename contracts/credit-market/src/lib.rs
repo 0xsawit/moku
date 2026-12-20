@@ -37,9 +37,9 @@ use stellar_tokens::fungible::{
 };
 
 use crate::events::{
-    Accrued, AuctionClosed, AuctionStarted, BadDebt, Bid, Borrow, ClawbackDetected,
-    ClawbackReported, CollateralIn, CollateralOut, PositionFrozen, RedemptionSettled, Repay,
-    SentToRedemption, Supply, SurplusClaimed, WithdrawSupply,
+    Accrued, AuctionClosed, AuctionPaused, AuctionResumed, AuctionStarted, BadDebt, Bid, Borrow,
+    ClawbackDetected, ClawbackReported, CollateralIn, CollateralOut, PositionFrozen,
+    RedemptionSettled, Repay, SentToRedemption, Supply, SurplusClaimed, WithdrawSupply,
 };
 use crate::types::{
     Account, Auction, Config, MarketState, Position, PositionStatus, RateModel, Redemption,
@@ -395,7 +395,8 @@ impl CreditMarket {
 
     /// Issuer freezes or unfreezes one borrower's position (e.g. a sanctions
     /// hit). A frozen position can't borrow, withdraw or be auctioned, but can
-    /// always repay. No unfreeze while a clawback waits for `reconcile`.
+    /// always repay. Freezing ends a running auction. No unfreeze while a
+    /// clawback waits for `reconcile`.
     pub fn set_position_frozen(
         e: &Env,
         borrower: Address,
@@ -410,6 +411,9 @@ impl CreditMarket {
             pos.frozen_at = 0;
         } else if !pos.frozen {
             pos.frozen_at = e.ledger().timestamp();
+        }
+        if frozen {
+            Self::cancel_auction(e, &borrower, &mut pos);
         }
         pos.frozen = frozen;
         storage::set_position(e, &borrower, &pos);
@@ -488,6 +492,7 @@ impl CreditMarket {
             end: now + params.auction_window_secs,
             max_repay: mul_div_floor(debt, params.close_factor_bps as i128, BPS).max(1),
             repaid: 0,
+            paused: false,
         };
         pos.status = PositionStatus::InAuction;
         storage::set_position(e, &borrower, &pos);
@@ -504,9 +509,53 @@ impl CreditMarket {
         Ok(auction)
     }
 
+    /// Anyone may stop the clock while nobody can bid (no safe price, market
+    /// frozen on the SAC, unreconciled clawback).
+    pub fn pause_auction(e: &Env, borrower: Address) -> Result<(), MarketError> {
+        storage::bump_instance(e);
+        let cfg = storage::config(e);
+        let mut a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
+        if a.paused {
+            return Err(MarketError::AuctionPaused);
+        }
+        let pos = storage::position(e, &borrower);
+        if guards::bidding_open(e, &cfg, &pos, &storage::state(e)).is_ok() {
+            return Err(MarketError::BiddingOpen);
+        }
+        a.paused = true;
+        storage::set_auction(e, &borrower, &a);
+        AuctionPaused { borrower }.publish(e);
+        Ok(())
+    }
+
+    /// Restarts a paused auction with a full window once bids are possible again.
+    pub fn resume_auction(e: &Env, borrower: Address) -> Result<Auction, MarketError> {
+        storage::bump_instance(e);
+        let cfg = storage::config(e);
+        let mut a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
+        if !a.paused {
+            return Err(MarketError::AuctionActive);
+        }
+        let pos = storage::position(e, &borrower);
+        guards::bidding_open(e, &cfg, &pos, &storage::state(e))?;
+        a.start = e.ledger().timestamp();
+        a.end = a.start + guards::risk_params(e, &cfg).auction_window_secs;
+        a.paused = false;
+        storage::set_auction(e, &borrower, &a);
+        AuctionResumed {
+            borrower,
+            end: a.end,
+        }
+        .publish(e);
+        Ok(a)
+    }
+
     /// The bonus a bid gets right now, in bps.
     pub fn current_bonus_bps(e: &Env, borrower: Address) -> Result<u32, MarketError> {
         let a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
+        if a.paused {
+            return Err(MarketError::AuctionPaused);
+        }
         let params = guards::risk_params(e, &storage::config(e));
         Ok(health::bonus_bps(
             params.max_bonus_bps,
@@ -541,6 +590,9 @@ impl CreditMarket {
         // checked here for a clear error; the SAC would refuse the transfer (#11)
         if !guards::is_authorized(e, &cfg.collateral, &liquidator) {
             return Err(MarketError::LiquidatorNotAuthorized);
+        }
+        if a.paused {
+            return Err(MarketError::AuctionPaused);
         }
         if repay > a.max_repay - a.repaid {
             return Err(MarketError::RepayExceedsCloseFactor);
@@ -673,6 +725,9 @@ impl CreditMarket {
 
         guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
         guards::no_shortfall(e, &cfg, &s)?;
+        if a.paused {
+            return Err(MarketError::AuctionPaused);
+        }
         if !ended {
             return Err(MarketError::AuctionNotEnded);
         }
@@ -944,6 +999,21 @@ impl CreditMarket {
         }
     }
 
+    fn cancel_auction(e: &Env, borrower: &Address, pos: &mut Position) {
+        if pos.status != PositionStatus::InAuction {
+            return;
+        }
+        pos.status = PositionStatus::Active;
+        if let Some(a) = storage::auction(e, borrower) {
+            storage::remove_auction(e, borrower);
+            AuctionClosed {
+                borrower: borrower.clone(),
+                repaid_total: a.repaid,
+            }
+            .publish(e);
+        }
+    }
+
     fn book_clawback(
         e: &Env,
         cfg: &Config,
@@ -963,13 +1033,7 @@ impl CreditMarket {
         if taken <= 0 {
             return Err(MarketError::NoShortfall);
         }
-        let cancelled_auction = if pos.status == PositionStatus::InAuction {
-            let a = storage::auction(e, &borrower);
-            storage::remove_auction(e, &borrower);
-            a
-        } else {
-            None
-        };
+        Self::cancel_auction(e, &borrower, &mut pos);
 
         // The issuer took the collateral, so its bond repays the debt that
         // collateral backed: its share of the debt shares, rounded down
@@ -992,24 +1056,15 @@ impl CreditMarket {
         };
         s.cash += covered;
 
-        pos.status = if pos.collateral == 0 {
-            PositionStatus::Closed
-        } else {
-            PositionStatus::Active
-        };
+        if pos.collateral == 0 {
+            pos.status = PositionStatus::Closed;
+        }
         storage::set_position(e, &borrower, &pos);
         storage::set_state(e, &s);
         if taken == shortfall {
             storage::clear_shortfall_since(e);
         }
 
-        if let Some(a) = cancelled_auction {
-            AuctionClosed {
-                borrower: borrower.clone(),
-                repaid_total: a.repaid,
-            }
-            .publish(e);
-        }
         ClawbackDetected {
             borrower,
             taken,

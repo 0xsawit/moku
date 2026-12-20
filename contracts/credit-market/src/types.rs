@@ -43,6 +43,7 @@ pub struct Auction {
     pub end: u64,
     pub max_repay: i128,
     pub repaid: i128,
+    pub paused: bool,
 }
 
 /// Frozen-debt redemption record awaiting settlement from `queue`.
