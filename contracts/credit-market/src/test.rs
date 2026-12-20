@@ -1040,6 +1040,24 @@ fn surplus_waits_when_the_borrower_cannot_receive_it() {
 }
 
 #[test]
+fn frozen_borrower_gets_the_surplus_only_after_the_unfreeze() {
+    let t = setup();
+    let (claim_id, debt) = expire_unsold(&t, 80 * ONE / 100);
+    t.market.set_position_frozen(&t.borrower, &true);
+    let before = t.usdc_token.balance(&t.borrower);
+    let paid = t.queue.settle(&claim_id);
+    assert_eq!(t.usdc_token.balance(&t.borrower), before);
+    assert_eq!(t.market.unclaimed(&t.borrower), paid - debt);
+    assert_eq!(
+        t.market.try_claim_surplus(&t.borrower),
+        err(MarketError::AccountFrozen)
+    );
+
+    t.market.set_position_frozen(&t.borrower, &false);
+    assert_eq!(t.market.claim_surplus(&t.borrower), paid - debt);
+}
+
+#[test]
 fn only_the_claims_queue_can_settle_it() {
     let t = setup();
     assert_eq!(

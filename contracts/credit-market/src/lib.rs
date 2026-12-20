@@ -764,7 +764,7 @@ impl CreditMarket {
         storage::remove_redemption(e, claim_id);
         storage::set_state(e, &s);
         if surplus > 0 {
-            Self::pay_surplus(e, &cfg, &r.borrower, surplus);
+            Self::pay_surplus(e, &cfg, &r.borrower, &pos, surplus);
         }
 
         RedemptionSettled {
@@ -778,7 +778,7 @@ impl CreditMarket {
     }
 
     /// Takes tUSDC a surplus transfer could not deliver (e.g. the borrower
-    /// had no tUSDC trustline when the redemption settled).
+    /// was frozen or had no tUSDC trustline when the redemption settled).
     pub fn claim_surplus(e: &Env, to: Address) -> Result<i128, MarketError> {
         to.require_auth();
         storage::bump_instance(e);
@@ -786,8 +786,11 @@ impl CreditMarket {
         if amount <= 0 {
             return Err(MarketError::InvalidAmount);
         }
-        storage::set_unclaimed(e, &to, 0);
         let cfg = storage::config(e);
+        if guards::is_frozen(e, &cfg, &to, &storage::position(e, &to)) {
+            return Err(MarketError::AccountFrozen);
+        }
+        storage::set_unclaimed(e, &to, 0);
         Self::debt_token(e, &cfg).transfer(&e.current_contract_address(), &to, &amount);
         SurplusClaimed {
             borrower: to,
@@ -981,13 +984,20 @@ impl CreditMarket {
         .publish(e);
     }
 
-    /// Sends a redemption surplus to the borrower. If the transfer fails
-    /// (no trustline, deauthorized), it is kept for `claim_surplus`, so one
-    /// borrower can't block the issuer's settle.
-    fn pay_surplus(e: &Env, cfg: &Config, borrower: &Address, amount: i128) {
-        let sent =
-            Self::debt_token(e, cfg).try_transfer(&e.current_contract_address(), borrower, &amount);
-        if !matches!(sent, Ok(Ok(()))) {
+    /// Sends a redemption surplus to the borrower. If the borrower is frozen
+    /// or the transfer fails (no trustline, deauthorized), it is kept for
+    /// `claim_surplus`, so one borrower can't block the issuer's settle.
+    fn pay_surplus(e: &Env, cfg: &Config, borrower: &Address, pos: &Position, amount: i128) {
+        let sent = !guards::is_frozen(e, cfg, borrower, pos)
+            && matches!(
+                Self::debt_token(e, cfg).try_transfer(
+                    &e.current_contract_address(),
+                    borrower,
+                    &amount
+                ),
+                Ok(Ok(()))
+            );
+        if !sent {
             storage::set_unclaimed(e, borrower, storage::unclaimed(e, borrower) + amount);
         }
     }
