@@ -13,7 +13,7 @@ mod events;
 mod params;
 mod storage;
 
-use moku_types::{IssuerInfo, QueueClient, RegistryError, RiskParams};
+use moku_types::{IssuerInfo, MarketClient, QueueClient, RegistryError, RiskParams};
 use soroban_sdk::{
     Address, Env, String, contract, contractimpl, panic_with_error,
     token::{StellarAssetClient, TokenClient},
@@ -239,6 +239,9 @@ impl IssuerRegistry {
         if storage::queue(e, &asset).is_some_and(|q| Self::has_pending_claims(e, &q, &asset)) {
             return Err(RegistryError::QueuePending);
         }
+        if storage::market(e, &asset).is_some_and(|m| Self::has_pending_clawback(e, &m)) {
+            return Err(RegistryError::ClawbackPending);
+        }
 
         let new_balance = storage::bond(e, &asset) - amount;
         if new_balance < storage::params(e, &asset).min_bond {
@@ -364,6 +367,14 @@ impl IssuerRegistry {
     /// wiring the admin is fixing) has no claims.
     fn has_pending_claims(e: &Env, queue: &Address, asset: &Address) -> bool {
         matches!(QueueClient::new(e, queue).try_pending(asset), Ok(Ok(ids)) if !ids.is_empty())
+    }
+
+    /// A market that can't answer counts as pending, so the bond stays.
+    fn has_pending_clawback(e: &Env, market: &Address) -> bool {
+        !matches!(
+            MarketClient::new(e, market).try_clawback_shortfall(),
+            Ok(Ok(0))
+        )
     }
 }
 

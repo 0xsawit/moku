@@ -26,6 +26,20 @@ impl MockQueue {
     }
 }
 
+/// Stands in for credit-market's views.
+#[contract]
+pub struct MockMarket;
+
+#[contractimpl]
+impl MockMarket {
+    pub fn set_shortfall(e: Env, amount: i128) {
+        e.storage().instance().set(&symbol_short!("s"), &amount);
+    }
+    pub fn clawback_shortfall(e: Env) -> i128 {
+        e.storage().instance().get(&symbol_short!("s")).unwrap_or(0)
+    }
+}
+
 fn demo_params() -> RiskParams {
     RiskParams {
         max_ltv_bps: 7_000,
@@ -348,6 +362,22 @@ fn withdraw_bond_refuses_when_inactive_or_queue_has_pending_claims() {
     busy.set_pending(&Vec::new(&s.env));
     s.registry.withdraw_bond(&s.tbill, &(3_000 * UNIT));
     assert_eq!(s.registry.bond_balance(&s.tbill), 5_000 * UNIT);
+}
+
+#[test]
+fn withdraw_bond_waits_for_the_clawback_to_be_reconciled() {
+    let s = setup();
+    register(&s, 7_000 * UNIT);
+    let market = MockMarketClient::new(&s.env, &s.env.register(MockMarket, ()));
+    s.registry.set_market(&s.tbill, &market.address);
+
+    market.set_shortfall(&1);
+    assert_eq!(
+        s.registry.try_withdraw_bond(&s.tbill, &UNIT),
+        Err(Ok(RegistryError::ClawbackPending))
+    );
+    market.set_shortfall(&0);
+    s.registry.withdraw_bond(&s.tbill, &UNIT);
 }
 
 #[test]

@@ -1166,9 +1166,16 @@ fn no_collateral_leaves_while_a_clawback_is_unreconciled() {
         err(MarketError::ClawbackPending)
     );
 
+    t.registry.post_bond(&t.tbill.address, &UNIT);
+    assert_eq!(
+        t.registry.try_withdraw_bond(&t.tbill.address, &UNIT),
+        Err(Ok(moku_types::RegistryError::ClawbackPending))
+    );
+
     t.market.set_position_frozen(&dave, &true);
     assert_eq!(t.market.reconcile(&dave), 1_000 * UNIT);
     assert_eq!(t.market.clawback_shortfall(), 0);
+    t.registry.withdraw_bond(&t.tbill.address, &UNIT);
     t.market.bid(&t.liq, &t.borrower, &(100 * UNIT));
 }
 

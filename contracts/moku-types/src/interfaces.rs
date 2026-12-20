@@ -42,6 +42,7 @@ pub enum RegistryError {
     QueueNotApproved = 11,
     RecipientNotMarket = 12,
     QueuePending = 13,
+    ClawbackPending = 14,
 }
 
 #[contractclient(name = "RegistryClient")]
@@ -76,6 +77,11 @@ pub trait QueueInterface {
         amount: i128,
     ) -> Result<u64, QueueError>;
     fn pending(env: Env, asset: Address) -> Vec<u64>;
+}
+
+#[contractclient(name = "MarketClient")]
+pub trait MarketInterface {
+    fn clawback_shortfall(env: Env) -> i128;
 }
 
 #[contractclient(name = "MarketCallbackClient")]
