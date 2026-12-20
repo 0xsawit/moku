@@ -14,6 +14,7 @@
 # usage: scripts/testnet/deploy.sh
 
 source "$(dirname "$0")/lib.sh"
+lock_testnet
 
 # Verified testnet feeds (docs/testnet-setup.md)
 REFLECTOR=CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63

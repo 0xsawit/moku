@@ -77,3 +77,16 @@ dep() {
 
 # Ledger time can trail the wall clock by a few seconds; publish slightly in the past.
 now_ts() { echo "$(($(date -u +%s) - 30))"; }
+
+# One testnet run at a time: the scheduled price refresh must not reset the NAV
+# or use the same keys in the middle of a demo. Waits up to 20 min for the
+# other run. Held until the script exits; scripts it calls inherit it.
+lock_testnet() {
+  if [ -n "${MOKU_LOCK_HELD:-}" ] || ! command -v flock >/dev/null; then return 0; fi
+  exec 9>"$ROOT/deployments/.$STELLAR_NETWORK.local.lock"
+  if ! flock -w 1200 9; then
+    echo "another Moku testnet script is still running" >&2
+    return 1
+  fi
+  export MOKU_LOCK_HELD=1
+}

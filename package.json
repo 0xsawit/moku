@@ -12,6 +12,7 @@
     "test:contracts": "cargo test",
     "testnet:deploy": "bash scripts/testnet/deploy.sh",
     "testnet:prices": "bash scripts/testnet/publish-prices.sh",
+    "testnet:prices:schedule": "bash scripts/testnet/schedule-prices.sh",
     "testnet:borrow": "bash scripts/testnet/first-borrow.sh",
     "demo": "bash scripts/demo/run.sh"
   },

@@ -4,6 +4,43 @@
 
 Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https://scaffoldstellar.org) for Stellar Hacks: Full Orbit.
 
+**Live app (testnet): [moku-bice.vercel.app](https://moku-bice.vercel.app)**. No wallet needed to look around:
+[a borrower's account](https://moku-bice.vercel.app/borrow?watch=GCYONZJCB5CQG2COMYFZROMEPGYIDWEWX74EB4JOTRQFK35GS6U2HJLZ) ·
+[the issuer's desk](https://moku-bice.vercel.app/issuer?watch=GBEDFFM4VNCLCIZRIMVI6VDCWRYFX35WF22WCC7DF2236GYSFMBNYXCS) ·
+[demo transactions](#latest-run-on-testnet) · [how Moku differs](#moku-vs-caravel-keystone-and-mystic)
+
+Tokenized Treasuries come with an issuer who decides who may hold them, and who can freeze or
+claw them back. Moku is a lending market built around that issuer: only liquidators the issuer
+approved can buy collateral, collateral nobody buys goes back to the issuer for redemption, and
+the issuer posts a bond that repays suppliers after a clawback.
+
+## Moku vs Caravel, Keystone and Mystic
+
+Three other projects that put tokenized funds or Treasuries to work as collateral, compared on
+what happens when a loan goes wrong. "Not documented" means we did not find it in the sources
+below, not that it is impossible.
+
+| | **Moku** | **Caravel** | **Keystone** | **Mystic** |
+| --- | --- | --- | --- | --- |
+| What it is | Pooled lending market, open-ended loans, variable rate | Term repo: fixed-term, fixed-rate USDC loans from an order book | Collateral vault for margin calls on an interest rate swap between a fund and its bank (not a lending market) | Isolated lending markets with curated vaults, on the Morpho stack |
+| Status | Stellar testnet | Stellar testnet (HackMeridian 2026) | Stellar testnet (HackMeridian 2026) | Live on EVM networks; its site does not list Stellar |
+| Who can take the collateral | Liquidators on the issuer's on-chain allowlist, by Dutch auction | Issuer-approved liquidators whitelisted by the Caravel admin, at NAV minus a fixed 1% | The bank, after a missed margin call | Anyone for liquid assets; only whitelisted users for permissioned ones |
+| Nobody buys | After the auction window anyone can send it to the issuer's redemption queue; past the deadline the issuer's bond pays, up to its size | The defaulted loan waits for a liquidator; in a long NAV outage the lender can take the collateral | No sale: the locked collateral goes to the bank | For redeemable assets Mystic is the liquidator and redeems with the issuer, up to T+2 |
+| Issuer freezes | Per-position freeze: that borrower can't borrow, withdraw or be auctioned, but can still repay | Repay and liquidation of that asset stop; a guardian can pause defaults | Can block withdrawals and default settlement | Not documented |
+| Issuer claws back | `reconcile` charges it to the frozen borrower and the issuer's bond repays the debt it backed | Not charged to a specific loan yet; on the roadmap | Not documented | Not documented |
+| Issuer's own money at stake | Yes, a tUSDC bond (5,000 on testnet) | No; a shortfall falls on the lender, no insurance fund yet | Not documented | Not documented |
+| Price | USDC from 3 live feeds; tTBILL from issuer NAV plus 2 publishers (mocks), with US market hours | Mock SEP-40 NAV feed with staleness and NAV-band checks | Simulated prices | Oracle partners (Stork, eOracle) |
+
+Where the others are ahead: Caravel gives borrowers a fixed rate and term and a margin-call
+window to add collateral, and uses Circle's testnet USDC; Mystic is live with real assets. Moku's
+tTBILL and tUSDC are mocks, and its bond is finite (see [Known limitations](#known-limitations)).
+
+Sources, read on 2026-12-20: [Caravel README](https://github.com/rcusans-code/Caravel),
+[Keystone README](https://github.com/Lagouze/keystone), Mystic's [site](https://mysticfinance.xyz/) and docs on
+[liquidations](https://docs.mysticfinance.xyz/core-concepts/liquidations.md),
+[permissioning](https://docs.mysticfinance.xyz/overview/custom-permissioning.md) and
+[oracles](https://docs.mysticfinance.xyz/overview/oracles.md).
+
 ## Layout
 
 | Path | What |
@@ -64,7 +101,13 @@ npm run demo -- b         # just one scenario: a, b or c
 npm run testnet:deploy    # deploy + seed everything, writes deployments/testnet.json
 npm run testnet:borrow    # alice deposits 1,000 tTBILL and borrows 650 tUSDC
 npm run testnet:prices    # re-publish the tTBILL NAV (needed at least every 26 h)
+npm run testnet:prices:schedule -- install   # do that every 6 h (Linux, systemd user timer)
 ```
+
+The schedule runs on the machine that holds the `moku-*` keys, so no key is stored on GitHub. It
+only runs while that machine is on and logged in; a missed run starts when it is back.
+`-- status` shows the next run and the last logs, `-- remove` uninstalls it. It removes
+itself after 2027-01-31; pass another end date with `-- install YYYY-MM-DD`.
 
 The demo needs keys that can sign for the issuer, the publishers and the borrowers, so on
 a machine without the `moku-*` keys it first runs `testnet:deploy` (about 4 minutes)
@@ -136,6 +179,30 @@ window runs while A waits for its bid.
 
 The demo resets its borrowers first and leaves the market ready for the next run
 (bond topped up, NAV back to 1.00), so the demo can run several times in a row.
+
+### Latest run on testnet
+
+2026-12-20, on the deployment above (`npm run demo`, all three passed in 6m 51s). The US market
+was closed, so tTBILL was priced at NAV minus 2%.
+
+| | Step | Transactions |
+| --- | --- | --- |
+| A | alice deposits 1,000 tTBILL, borrows 650 tUSDC | [`c65aa1f6…`](https://stellar.expert/explorer/testnet/tx/c65aa1f6a04c677e18cba3062973304644508ff888af86408c7dd0db613e4ac8) [`4db02365…`](https://stellar.expert/explorer/testnet/tx/4db02365615aa7af664f09737c8fdb52a152032078dbf8ea6f676ad81de3ee86) |
+| A | Issuer and both mock publishers publish 0.80; HF 1.206 to 0.965 | [`6814c4ce…`](https://stellar.expert/explorer/testnet/tx/6814c4ce314cdd66972c242bd0d3164ff097b5c156a3112a26204f6e804c6e96) [`666f874e…`](https://stellar.expert/explorer/testnet/tx/666f874e56a24a7534e8b805156d7710de7d74ecf9482b6d36f70614cab874fe) [`bc411e24…`](https://stellar.expert/explorer/testnet/tx/bc411e2493560598e79bbf1c6c539c36623152395dde1a9385b7a091d7421e71) |
+| A | Keeper starts the Dutch auction | [`fe89e8f1…`](https://stellar.expert/explorer/testnet/tx/fe89e8f1d4e006cf9181029676a43b865495069c6ed9793799dabfe2f5af8c99) |
+| A | mallory bids: refused, `NotApprovedLiquidator` | simulated, no tx |
+| A | Approved liquidator repays 325 tUSDC for 418.01 tTBILL (2.5% bonus); HF back to 1.123 | [`d1d7c463…`](https://stellar.expert/explorer/testnet/tx/d1d7c463c90ea0f67ca13cc4f6ec92d742214d3e577b96c73428415c8e4c4c5f) |
+| B | carol deposits 1,000 tTBILL, borrows 650 tUSDC | [`b2189868…`](https://stellar.expert/explorer/testnet/tx/b218986823bed83dc1db8f3263032a41ab88cf518f9468bb1af14bebc009603c) [`52901e56…`](https://stellar.expert/explorer/testnet/tx/52901e56834588db6e9725786aad8a32f4180cb38bfee35cc0881dcc45c2f3ea) |
+| B | Keeper starts the auction; nobody bids | [`510482b6…`](https://stellar.expert/explorer/testnet/tx/510482b6f14bba6c3026832dc98a21544145a7f18553c6b5f7706695aa33f16e) |
+| B | Auction expires: all collateral goes to the redemption queue | [`306c5cf5…`](https://stellar.expert/explorer/testnet/tx/306c5cf5ac699f97828a967538ba9507741c110908b1b2bf51f08c8d37c12840) |
+| B | Issuer settles the claim for 796 tUSDC: debt repaid, carol gets 145.99 tUSDC | [`e7fa8978…`](https://stellar.expert/explorer/testnet/tx/e7fa8978a09be55c725029d1a537b426b0dd0fa824ead17d182019096f8b5638) |
+| C | dave deposits 1,000 tTBILL, borrows 650 tUSDC | [`c85d3e51…`](https://stellar.expert/explorer/testnet/tx/c85d3e5197a232c370f7afe99a4cbbb636f3e5f5c9ce02a638611a184a2ed6de) [`d9dc506c…`](https://stellar.expert/explorer/testnet/tx/d9dc506ce8b5c14cf8cd28db0659a79bdd6fc914dfd9b6419eaccba78d8db41a) |
+| C | NAV back to 1.00 | [`6213a5dd…`](https://stellar.expert/explorer/testnet/tx/6213a5dd0740923ac044809c5289f52898b2a4ee03f5cd66e0b2dc801aa358c0) [`62b04a10…`](https://stellar.expert/explorer/testnet/tx/62b04a1041f253e3049152e467e73026476c322e267e93c4fd2090521141f697) [`c28d4916…`](https://stellar.expert/explorer/testnet/tx/c28d4916daad8c403d114070df38e6d3675154d2a5e33539da89636a28058c0c) |
+| C | Issuer freezes dave | [`b4bebf2c…`](https://stellar.expert/explorer/testnet/tx/b4bebf2cde0cb3449178c7a822bc515d9c959e01b01f2dcd86a84343133828c7) |
+| C | dave's next borrow: refused, `AccountFrozen` | simulated, no tx |
+| C | Issuer claws back 1,000 tTBILL from the market | [`5fe55e9e…`](https://stellar.expert/explorer/testnet/tx/5fe55e9e1266edb7377d5d2e349b72d7b5686be7d7847b41f189e98e2a7127a4) |
+| C | `reconcile`: the issuer bond repays 650 tUSDC; bond 5,000 to 4,349.99 | [`0f70a684…`](https://stellar.expert/explorer/testnet/tx/0f70a68482fbf6119ef386eb3f4863568333f3b43ac55fcb3ee51b18ca7d5ca6) |
+| C | Issuer tops the bond back up | [`4c661556…`](https://stellar.expert/explorer/testnet/tx/4c6615562d8a2bac05ae82f9df19b0f23285c16160885aa103f728efdaa7429e) |
 
 ## Known limitations
 
