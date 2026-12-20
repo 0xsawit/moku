@@ -5,10 +5,13 @@
 //! `MarketFrozen`. Repay is never blocked.
 
 use moku_types::{Asset, IssuerInfo, OracleClient, RegistryClient, RiskParams};
-use soroban_sdk::{Address, Env, token::StellarAssetClient};
+use soroban_sdk::{
+    Address, Env,
+    token::{StellarAssetClient, TokenClient},
+};
 
 use crate::errors::MarketError;
-use crate::types::{Config, Position, PositionStatus};
+use crate::types::{Config, MarketState, Position, PositionStatus};
 
 pub fn is_authorized(e: &Env, token: &Address, who: &Address) -> bool {
     // try_: an account without a trustline errors instead of returning false
@@ -41,6 +44,21 @@ pub fn not_frozen_for_liquidation(e: &Env, cfg: &Config, p: &Position) -> Result
     }
     if p.frozen {
         return Err(MarketError::AccountFrozen);
+    }
+    Ok(())
+}
+
+/// tTBILL the issuer clawed back from the market that no position has absorbed yet.
+pub fn shortfall(e: &Env, cfg: &Config, s: &MarketState) -> i128 {
+    let held = TokenClient::new(e, &cfg.collateral).balance(&e.current_contract_address());
+    (s.booked_collateral - held).max(0)
+}
+
+/// All collateral shares one balance, so until `reconcile` books a clawback,
+/// tTBILL leaving the market may belong to another borrower.
+pub fn no_shortfall(e: &Env, cfg: &Config, s: &MarketState) -> Result<(), MarketError> {
+    if shortfall(e, cfg, s) > 0 {
+        return Err(MarketError::ClawbackPending);
     }
     Ok(())
 }

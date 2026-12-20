@@ -1140,6 +1140,39 @@ fn reconcile_needs_a_frozen_borrower() {
 }
 
 #[test]
+fn no_collateral_leaves_while_a_clawback_is_unreconciled() {
+    let t = setup();
+    open_and_drop(&t, 700 * UNIT, 80 * ONE / 100);
+    let dave = Address::generate(&t.env);
+    t.tbill.set_authorized(&dave, &true);
+    t.tbill.mint(&dave, &(1_000 * UNIT));
+    t.market.deposit_collateral(&dave, &(1_000 * UNIT));
+    t.market.start_auction(&t.liq, &t.borrower);
+
+    // dave's tTBILL is clawed back without a freeze first
+    t.tbill.clawback(&t.market.address, &(1_000 * UNIT));
+    assert_eq!(t.market.clawback_shortfall(), 1_000 * UNIT);
+    assert_eq!(
+        t.market.try_withdraw_collateral(&dave, &(1_000 * UNIT)),
+        err(MarketError::ClawbackPending)
+    );
+    assert_eq!(
+        t.market.try_bid(&t.liq, &t.borrower, &(100 * UNIT)),
+        err(MarketError::ClawbackPending)
+    );
+    advance(&t, 120);
+    assert_eq!(
+        t.market.try_expire_auction(&t.borrower),
+        err(MarketError::ClawbackPending)
+    );
+
+    t.market.set_position_frozen(&dave, &true);
+    assert_eq!(t.market.reconcile(&dave), 1_000 * UNIT);
+    assert_eq!(t.market.clawback_shortfall(), 0);
+    t.market.bid(&t.liq, &t.borrower, &(100 * UNIT));
+}
+
+#[test]
 fn partial_clawback_clears_only_the_debt_it_backed() {
     let t = setup();
     t.market.deposit_collateral(&t.borrower, &(1_000 * UNIT));

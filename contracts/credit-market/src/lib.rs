@@ -272,6 +272,7 @@ impl CreditMarket {
 
         guards::not_frozen(e, &cfg, &to, &pos)?;
         guards::active(&pos)?;
+        guards::no_shortfall(e, &cfg, &s)?;
         if amount > pos.collateral {
             return Err(MarketError::InvalidAmount);
         }
@@ -421,8 +422,7 @@ impl CreditMarket {
             return Err(MarketError::WrongStatus);
         }
 
-        let held = Self::collateral_token(e, &cfg).balance(&e.current_contract_address());
-        let taken = (s.booked_collateral - held).min(pos.collateral);
+        let taken = guards::shortfall(e, &cfg, &s).min(pos.collateral);
         if taken <= 0 {
             return Err(MarketError::NoShortfall);
         }
@@ -494,6 +494,7 @@ impl CreditMarket {
         }
         guards::active(&pos)?;
         guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
+        guards::no_shortfall(e, &cfg, &s)?;
 
         let debt = health::debt(&pos, &s);
         let params = guards::risk_params(e, &cfg);
@@ -553,6 +554,7 @@ impl CreditMarket {
         let mut a = storage::auction(e, &borrower).ok_or(MarketError::NoAuction)?;
 
         guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
+        guards::no_shortfall(e, &cfg, &s)?;
         let registry = RegistryClient::new(e, &cfg.registry);
         if !registry.is_liquidator(&cfg.collateral, &liquidator) {
             return Err(MarketError::NotApprovedLiquidator);
@@ -686,6 +688,7 @@ impl CreditMarket {
         }
 
         guards::not_frozen_for_liquidation(e, &cfg, &pos)?;
+        guards::no_shortfall(e, &cfg, &s)?;
         if !ended {
             return Err(MarketError::AuctionNotEnded);
         }
@@ -856,6 +859,11 @@ impl CreditMarket {
     /// tUSDC waiting in `claim_surplus` for `who`.
     pub fn unclaimed(e: &Env, who: Address) -> i128 {
         storage::unclaimed(e, &who)
+    }
+
+    /// Clawed-back tTBILL still waiting for `reconcile`.
+    pub fn clawback_shortfall(e: &Env) -> i128 {
+        guards::shortfall(e, &storage::config(e), &storage::state(e))
     }
 
     pub fn position(e: &Env, who: Address) -> Position {
