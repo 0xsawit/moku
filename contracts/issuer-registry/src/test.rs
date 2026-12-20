@@ -288,6 +288,27 @@ fn issuer_cannot_slow_liquidations_or_raise_the_cap() {
 }
 
 #[test]
+fn threshold_and_bonus_must_leave_liquidations_solvent() {
+    let s = setup();
+    register(&s, 5_000 * UNIT);
+
+    let mut p = demo_params();
+    p.liq_threshold_bps = 9_500;
+    p.max_bonus_bps = 2_000;
+    assert_eq!(
+        s.registry.try_admin_set_risk_params(&s.tbill, &p),
+        Err(Ok(RegistryError::InvalidParams))
+    );
+    p.max_bonus_bps = 527; // 0.95 * 1.0527 > 1
+    assert_eq!(
+        s.registry.try_admin_set_risk_params(&s.tbill, &p),
+        Err(Ok(RegistryError::InvalidParams))
+    );
+    p.max_bonus_bps = 526;
+    s.registry.admin_set_risk_params(&s.tbill, &p);
+}
+
+#[test]
 fn bond_top_up_and_withdraw_keeps_minimum() {
     let s = setup();
     register(&s, 5_000 * UNIT);

@@ -1,6 +1,6 @@
 //! Risk parameter validation.
 
-use moku_types::{RegistryError, RiskParams};
+use moku_types::{BPS_U32, RegistryError, RiskParams};
 
 /// Longest Dutch auction: past a day the price has moved on anyway.
 pub const MAX_AUCTION_WINDOW_SECS: u64 = 86_400;
@@ -16,6 +16,9 @@ pub fn validate_ranges(p: &RiskParams) -> Result<(), RegistryError> {
         && p.liq_threshold_bps <= 9_500
         && (1..=10_000).contains(&p.close_factor_bps)
         && p.max_bonus_bps <= 2_000
+        // threshold * (1 + bonus) <= 1, or a liquidation at HF 1 leaves bad debt
+        && p.liq_threshold_bps as u64 * (BPS_U32 + p.max_bonus_bps) as u64
+            <= BPS_U32 as u64 * BPS_U32 as u64
         && (60..=MAX_AUCTION_WINDOW_SECS).contains(&p.auction_window_secs)
         && p.redemption_fee_bps <= 500
         && (60..=MAX_SETTLE_DEADLINE_SECS).contains(&p.settle_deadline_secs)
