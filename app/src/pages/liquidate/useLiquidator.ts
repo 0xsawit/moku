@@ -6,7 +6,12 @@ import {
 	useWalletAssets,
 } from "../../data/account"
 import { type ClaimData, useClaims, usePositions } from "../../data/activity"
-import { useCollateralPrice, useIssuer, useMarket } from "../../data/protocol"
+import {
+	useCollateralPrice,
+	useFairPrice,
+	useIssuer,
+	useMarket,
+} from "../../data/protocol"
 import { useWallet } from "../../hooks/useWallet"
 import { viewPosition } from "../../lib/risk"
 import { HF_SCALE } from "../../lib/units"
@@ -47,6 +52,7 @@ export const useLiquidator = () => {
 	const market = useMarket()
 	const issuer = useIssuer()
 	const oracle = useCollateralPrice()
+	const fair = useFairPrice()
 	const positions = usePositions()
 	const claims = useClaims()
 	const approved = useIsLiquidator(address)
@@ -97,6 +103,7 @@ export const useLiquidator = () => {
 		market: market.data,
 		params,
 		price,
+		fairPrice: price > 0n ? (fair.data ?? price) : 0n,
 		priceOk: price > 0n,
 		rows,
 		rowsLoading: positions.isPending,

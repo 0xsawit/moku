@@ -161,3 +161,17 @@ export const useCollateralPrice = () => {
 		price: oracle.data?.ok ? oracle.data.detail.price : 0n,
 	}
 }
+
+/** The price bids pay out at: the guarded price before the closed-market haircut. */
+export const useFairPrice = () =>
+	useQuery({
+		queryKey: [...keys.oracle("ttbill"), "fair"],
+		refetchInterval: REFRESH.fast,
+		queryFn: async () =>
+			(
+				await view(
+					reader.oracle.liquidation_price({ asset: ORACLE_ASSET.ttbill }),
+					"oracle",
+				)
+			).fair,
+	})

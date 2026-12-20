@@ -32,17 +32,21 @@ const DEMO_SNIPPET = `$ npm run demo
 
 const RECONCILE_SNIPPET = `// Excerpt from contracts/credit-market/src/lib.rs
 pub fn reconcile(e: &Env, borrower: Address) -> Result<i128, MarketError> {
-    // ...
+    let cfg = storage::config(e);
     guards::issuer_info(e, &cfg).issuer.require_auth();
-    let mut pos = storage::position(e, &borrower);
+    let pos = storage::position(e, &borrower);
     if !guards::is_frozen(e, &cfg, &borrower, &pos) {
         return Err(MarketError::BorrowerNotFrozen);
     }
+    Self::book_clawback(e, &cfg, borrower, pos)
+}
+
+fn book_clawback(/* ... */) -> Result<i128, MarketError> {
     // ...
-    let taken = (s.booked_collateral - held).min(pos.collateral);
+    let taken = shortfall.min(pos.collateral);
     // ...
     let covered = if repaid > 0 {
-        Self::cover_from_bond(e, &cfg, &borrower, repaid, &mut s)
+        Self::cover_from_bond(e, cfg, &borrower, repaid, &mut s)
     } else {
         0
     };

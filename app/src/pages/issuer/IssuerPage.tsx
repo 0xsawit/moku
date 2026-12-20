@@ -398,7 +398,7 @@ const Claims = ({ d }: { d: IssuerDesk }) => {
 									<td>
 										<AddressChip address={claim.borrower} />
 									</td>
-									<td className="mono r">{formatToken(claim.amount)}</td>
+									<td className="mono r">{formatToken(claim.remaining)}</td>
 									<td className="mono r">
 										{quote !== undefined
 											? `${formatToken(quote)} USDC`

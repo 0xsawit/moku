@@ -56,7 +56,7 @@ export const BidActions = ({
 	const wallet = l.usdc?.balance ?? 0n
 	const canSign = Boolean(l.address) && !l.watching
 	const bonus =
-		a && params
+		a && params && !a.paused
 			? bonusAt(params.max_bonus_bps, Number(a.start), Number(a.end), now)
 			: 0
 
@@ -64,15 +64,18 @@ export const BidActions = ({
 	// debt, and what the remaining collateral can pay for at this bonus
 	const left = a && p ? minBig(a.max_repay - a.repaid, p.debt) : 0n
 	const collateralCap =
-		p && l.priceOk ? repayForCollateral(p.collateral, bonus, l.price) : 0n
+		p && l.priceOk ? repayForCollateral(p.collateral, bonus, l.fairPrice) : 0n
 	const max = minBig(left, collateralCap)
 
 	const amount = parseAmount(input)
 	const receive =
 		amount && l.priceOk
-			? minBig(collateralForRepay(amount, bonus, l.price), p?.collateral ?? 0n)
+			? minBig(
+					collateralForRepay(amount, bonus, l.fairPrice),
+					p?.collateral ?? 0n,
+				)
 			: 0n
-	const worth = valueAt(receive, l.price)
+	const worth = valueAt(receive, l.fairPrice)
 	const profit = amount ? worth - amount : 0n
 	const after =
 		amount && p && params && l.priceOk
@@ -88,6 +91,7 @@ export const BidActions = ({
 	const problem = (() => {
 		if (!p || !a) return "No live auction"
 		if (!l.priceOk) return "No safe price right now"
+		if (a.paused) return "The auction is paused"
 		if (now >= Number(a.end)) return "The auction window ended"
 		if (row?.healthFactor !== undefined && row.healthFactor >= HF_SCALE)
 			return "The position is healthy again"
@@ -146,7 +150,7 @@ export const BidActions = ({
 			: "Connect wallet"
 		: (problem ?? (amount ? "Bid & repay" : "Enter an amount"))
 
-	const unitPrice = auctionPrice(l.price, bonus)
+	const unitPrice = auctionPrice(l.fairPrice, bonus)
 
 	return (
 		<section className="glass action-card col-side" aria-label="Bid in auction">
