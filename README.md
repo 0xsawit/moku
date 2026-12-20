@@ -10,7 +10,7 @@ Issuer-aware RWA credit on Stellar testnet. Built with [Scaffold Stellar](https:
 | --- | --- |
 | `contracts/moku-types` | Shared units, fixed-point math, SEP-40 types and cross-contract interfaces (library, not deployed) |
 | `contracts/guard-oracle` | USDC/USD median of Reflector + RedStone + Chainlink; tTBILL from issuer NAV + 2 publishers; staleness, deviation, quorum and market-hours guards; SEP-40 read surface |
-| `contracts/issuer-registry` | Issuer bond (tUSDC; only the admin-wired market and redemption queue can draw it, and only into the market), liquidator allowlist, risk params (the issuer can only move LTV, threshold, bonus, redemption fee, settle deadline, auction window, borrow cap, close factor and bond minimum in the safer direction) |
+| `contracts/issuer-registry` | Issuer bond (tUSDC; only the admin-wired market and redemption queue can draw it, and only into the market; the issuer cannot withdraw it while inactive or while the queue has pending claims, and the admin cannot re-wire the market or queue while claims are pending), liquidator allowlist, risk params (the issuer can only move LTV, threshold, bonus, redemption fee, settle deadline, auction window, borrow cap, close factor and bond minimum in the safer direction) |
 | `contracts/credit-market` | Supply tUSDC for mkUSDC shares, lock tTBILL, borrow / repay, kinked interest, per-position freeze, Dutch auction for allowlisted liquidators, redemption fallback, clawback `reconcile` |
 | `contracts/redemption-queue` | Unsold collateral waits here until the issuer buys it back at NAV minus a fee; after the deadline anyone can make the issuer bond pay (`force_settle`) |
 | `scripts/testnet/` | Deploy + seed testnet, refresh prices, run the first borrow |
@@ -144,13 +144,14 @@ The demo resets its borrowers first and leaves the market ready for the next run
   (5,000 tUSDC on testnet, against a 10,000 tUSDC borrow cap); beyond that suppliers
   absorb the bad debt. If the bond is empty, `force_settle` still redeems the collateral
   and pays nothing. Debt an auction leaves with no collateral behind (a price gap) is
-  written off as bad debt for suppliers, not paid from the bond.
+  written off as bad debt, not paid from the bond; protocol reserves absorb it first, then suppliers.
 - **The issuer is trusted for some things.** It publishes the NAV, which alone prices
-  tTBILL while the market is closed (or force-closed) and for redemptions, but only within
-  `max_deviation_bps` (2%) of the independent publishers' latest prices; only the Moku
-  admin can replace those publishers. The issuer may only move the close factor, auction
-  window (60 s to 1 day) and borrow cap in the safer direction; the other way needs the
-  Moku admin. Liquidations and bids only happen while the health factor is below 1.
+  tTBILL while the market is closed (or force-closed) and for redemptions, but only if it
+  agrees within `max_deviation_bps` (2%) with at least half of the independent publishers
+  that reported in the last 96 h; only the Moku
+  admin can replace those publishers. The issuer may only move risk parameters in the
+  safer direction (see the Layout table; the auction window is 60 s to 1 day); the other
+  way needs the Moku admin. Liquidations and bids only happen while the health factor is below 1.
 
 ## Commands
 
