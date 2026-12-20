@@ -106,7 +106,8 @@ npm run testnet:prices:schedule -- install   # do that every 6 h (Linux, systemd
 
 The schedule runs on the machine that holds the `moku-*` keys, so no key is stored on GitHub. It
 only runs while that machine is on and logged in; a missed run starts when it is back.
-`-- status` shows the next run and the last logs, `-- remove` uninstalls it.
+`-- status` shows the next run and the last logs, `-- remove` uninstalls it. It removes
+itself after 2027-01-31; pass another end date with `-- install YYYY-MM-DD`.
 
 The demo needs keys that can sign for the issuer, the publishers and the borrowers, so on
 a machine without the `moku-*` keys it first runs `testnet:deploy` (about 4 minutes)
