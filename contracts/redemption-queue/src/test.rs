@@ -10,7 +10,7 @@ use guard_oracle::{
     types::{AssetCfg, Hours, PushSource, Quote, SourceCfg, SourceKind},
 };
 use issuer_registry::{IssuerRegistry, IssuerRegistryClient};
-use moku_types::{RiskParams, math::mul_div_floor};
+use moku_types::{RiskParams, math::mul_div_ceil};
 use soroban_sdk::{
     Env, String, contract, contractimpl,
     testutils::{Address as _, IssuerFlags, Ledger},
@@ -28,7 +28,7 @@ pub struct MockMarket;
 
 #[contractimpl]
 impl MockMarket {
-    pub fn on_redemption_settled(e: Env, claim_id: u64, usdc_amount: i128) {
+    pub fn on_redemption_settled(e: Env, claim_id: u64, usdc_amount: i128, _collateral_left: i128) {
         e.storage().instance().set(&claim_id, &usdc_amount);
     }
 
@@ -303,7 +303,7 @@ fn issuer_cannot_block_force_settle_through_the_sac() {
 }
 
 #[test]
-fn force_settle_pays_at_most_the_bond() {
+fn force_settle_buys_only_what_the_bond_can_pay_for() {
     let t = setup();
     // 10_000 tTBILL at NAV 1.00 quotes 9_950, the bond only holds 5_000
     let id = enqueue(&t, 10_000 * UNIT);
@@ -311,8 +311,23 @@ fn force_settle_pays_at_most_the_bond() {
     assert_eq!(t.queue.force_settle(&id), 5_000 * UNIT);
     assert_eq!(t.registry.bond_balance(&t.tbill.address), 0);
     assert_eq!(t.market.settled(&id), Some(5_000 * UNIT));
-    // sanity: the full quote would have been more
-    assert!(mul_div_floor(10_000 * UNIT, 9_950, 10_000) > 5_000 * UNIT);
+
+    let c = t.queue.claim(&id);
+    let bought = mul_div_ceil(10_000 * UNIT, 5_000, 9_950);
+    assert_eq!(c.remaining, 10_000 * UNIT - bought);
+    assert_eq!(t.tbill_token.balance(&t.queue.address), c.remaining);
+    assert_eq!(c.status, ClaimStatus::Pending);
+    assert_eq!(t.queue.pending(&t.tbill.address), vec![&t.env, id]);
+    assert_eq!(t.queue.try_force_settle(&id), err(QueueError::BondEmpty));
+
+    // the issuer still owes the NAV for the rest
+    let rest = t.queue.settle(&id);
+    assert_eq!(rest, quote_at(c.remaining, ONE, 50));
+    let c = t.queue.claim(&id);
+    assert_eq!((c.status, c.remaining), (ClaimStatus::Settled, 0));
+    assert_eq!(c.paid, 5_000 * UNIT + rest);
+    assert_eq!(t.tbill_token.balance(&t.queue.address), 0);
+    assert_eq!(t.queue.pending(&t.tbill.address).len(), 0);
 }
 
 #[test]

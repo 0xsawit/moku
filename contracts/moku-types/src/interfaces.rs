@@ -67,6 +67,7 @@ pub enum QueueError {
     NotIssuer = 5,
     DeadlineNotReached = 6,
     InvalidAmount = 7,
+    BondEmpty = 8,
 }
 
 #[contractclient(name = "QueueClient")]
@@ -89,5 +90,6 @@ pub trait MarketInterface {
 
 #[contractclient(name = "MarketCallbackClient")]
 pub trait MarketCallbackInterface {
-    fn on_redemption_settled(env: Env, claim_id: u64, usdc_amount: i128);
+    /// `collateral_left` > 0 means the bond only paid for part of the claim.
+    fn on_redemption_settled(env: Env, claim_id: u64, usdc_amount: i128, collateral_left: i128);
 }

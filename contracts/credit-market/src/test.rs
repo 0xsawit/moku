@@ -1070,6 +1070,42 @@ fn bond_pays_when_the_issuer_nav_was_already_invalid_at_enqueue() {
 }
 
 #[test]
+fn partly_paid_redemption_keeps_the_rest_of_the_debt_open() {
+    let t = setup();
+    let (claim, debt) = expire_unsold(&t, 80 * ONE / 100);
+    // leave 100 tUSDC in the bond
+    t.registry.draw_bond(
+        &t.market.address,
+        &t.tbill.address,
+        &(4_900 * UNIT),
+        &t.market.address,
+    );
+    advance(&t, 300);
+    let share_price = t.market.share_price();
+    assert_eq!(t.queue.force_settle(&claim), 100 * UNIT);
+
+    let r = t.market.redemption(&claim).unwrap();
+    assert_eq!(r.debt, debt - 100 * UNIT);
+    assert_eq!(r.collateral, t.tbill_token.balance(&t.queue.address));
+    assert_eq!(t.market.state().in_redemption, r.debt);
+    assert_eq!(t.market.share_price(), share_price);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::InRedemption
+    );
+
+    let before = t.usdc_token.balance(&t.borrower);
+    let rest = t.queue.settle(&claim);
+    assert_eq!(t.usdc_token.balance(&t.borrower), before + rest - r.debt);
+    assert_eq!(t.market.state().in_redemption, 0);
+    assert_eq!(t.market.redemption(&claim), None);
+    assert_eq!(
+        t.market.position(&t.borrower).status,
+        PositionStatus::Closed
+    );
+}
+
+#[test]
 fn queue_with_pending_claims_cannot_be_replaced() {
     let t = setup();
     let (claim, _) = expire_unsold(&t, 80 * ONE / 100);
@@ -1166,14 +1202,14 @@ fn frozen_borrower_gets_the_surplus_only_after_the_unfreeze() {
 fn only_the_claims_queue_can_settle_it() {
     let t = setup();
     assert_eq!(
-        t.market.try_on_redemption_settled(&7, &UNIT),
+        t.market.try_on_redemption_settled(&7, &UNIT, &0),
         err(MarketError::UnknownClaim)
     );
     let (claim_id, _) = expire_unsold(&t, 80 * ONE / 100);
     t.env.set_auths(&[]); // nobody signs: the queue isn't the caller here
     assert!(
         t.market
-            .try_on_redemption_settled(&claim_id, &(10_000 * UNIT))
+            .try_on_redemption_settled(&claim_id, &(10_000 * UNIT), &0)
             .is_err()
     );
 }

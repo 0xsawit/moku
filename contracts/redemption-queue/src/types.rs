@@ -15,6 +15,8 @@ pub struct Claim {
     pub borrower: Address,
     pub asset: Address,
     pub amount: i128,
+    /// Collateral nobody has paid for yet.
+    pub remaining: i128,
     pub created: u64,
     pub status: ClaimStatus,
     pub paid: i128,

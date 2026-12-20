@@ -778,32 +778,43 @@ impl CreditMarket {
     /// Called by the redemption queue once a claim is paid; the queue has
     /// already sent `usdc_amount` tUSDC here. Repays the frozen debt; a
     /// surplus goes to the borrower, a shortfall is drawn from the issuer
-    /// bond, and only what the bond can't cover is bad debt.
+    /// bond, and only what the bond can't cover is bad debt. While
+    /// `collateral_left` > 0 the rest of the debt keeps waiting for the queue.
     pub fn on_redemption_settled(
         e: &Env,
         claim_id: u64,
         usdc_amount: i128,
+        collateral_left: i128,
     ) -> Result<(), MarketError> {
-        let r = storage::redemption(e, claim_id).ok_or(MarketError::UnknownClaim)?;
+        let mut r = storage::redemption(e, claim_id).ok_or(MarketError::UnknownClaim)?;
         r.queue.require_auth();
-        if usdc_amount < 0 {
+        if usdc_amount < 0 || !(0..=r.collateral).contains(&collateral_left) {
             return Err(MarketError::InvalidAmount);
         }
         let mut s = Self::accrue_now(e);
         let cfg = storage::config(e);
 
         let kept = usdc_amount.min(r.debt);
-        let (surplus, shortfall) = (usdc_amount - kept, r.debt - kept);
-        s.in_redemption -= r.debt;
+        let surplus = usdc_amount - kept;
+        s.in_redemption -= kept;
         s.cash += kept;
-        if shortfall > 0 {
-            s.cash += Self::cover_from_bond(e, &cfg, &r.borrower, shortfall, &mut s);
-        }
+        r.debt -= kept;
 
         let mut pos = storage::position(e, &r.borrower);
-        pos.status = PositionStatus::Closed;
-        storage::set_position(e, &r.borrower, &pos);
-        storage::remove_redemption(e, claim_id);
+        let mut shortfall = 0;
+        if collateral_left > 0 {
+            r.collateral = collateral_left;
+            storage::set_redemption(e, &r);
+        } else {
+            shortfall = r.debt;
+            s.in_redemption -= shortfall;
+            if shortfall > 0 {
+                s.cash += Self::cover_from_bond(e, &cfg, &r.borrower, shortfall, &mut s);
+            }
+            pos.status = PositionStatus::Closed;
+            storage::set_position(e, &r.borrower, &pos);
+            storage::remove_redemption(e, claim_id);
+        }
         storage::set_state(e, &s);
         if surplus > 0 {
             Self::pay_surplus(e, &cfg, &r.borrower, &pos, surplus);
@@ -814,6 +825,7 @@ impl CreditMarket {
             usdc: usdc_amount,
             surplus,
             shortfall,
+            collateral_left,
         }
         .publish(e);
         Ok(())

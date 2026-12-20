@@ -135,6 +135,7 @@ pub struct RedemptionSettled {
     pub usdc: i128,
     pub surplus: i128,
     pub shortfall: i128,
+    pub collateral_left: i128,
 }
 
 #[contractevent]
