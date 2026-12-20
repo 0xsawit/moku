@@ -525,6 +525,27 @@ fn liquidators_and_kill_switch() {
 }
 
 #[test]
+fn admin_rotates_the_issuer_to_the_new_sac_admin() {
+    let s = setup();
+    register(&s, 7_000 * UNIT);
+    let new_issuer = Address::generate(&s.env);
+    assert_eq!(
+        s.registry.try_rotate_issuer(&s.tbill, &new_issuer),
+        Err(Ok(RegistryError::NotAssetIssuer))
+    );
+
+    StellarAssetClient::new(&s.env, &s.tbill).set_admin(&new_issuer);
+    s.registry.rotate_issuer(&s.tbill, &new_issuer);
+    assert_eq!(s.env.auths()[0].0, s.owner);
+    assert_eq!(s.registry.issuer_info(&s.tbill).issuer, new_issuer);
+    assert_eq!(s.registry.bond_balance(&s.tbill), 7_000 * UNIT);
+
+    s.registry
+        .set_liquidator(&s.tbill, &Address::generate(&s.env), &true);
+    assert_eq!(s.env.auths()[0].0, new_issuer);
+}
+
+#[test]
 fn unknown_asset_is_not_ok() {
     let s = setup();
     assert!(!s.registry.bond_ok(&s.tbill));

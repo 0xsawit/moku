@@ -22,8 +22,8 @@ use stellar_access::ownable::{self as ownable, Ownable};
 use stellar_macros::only_owner;
 
 use crate::events::{
-    ActiveSet, BondDrawn, BondPosted, BondWithdrawn, IssuerRegistered, LiquidatorSet, MarketSet,
-    ParamsSet, QueueSet,
+    ActiveSet, BondDrawn, BondPosted, BondWithdrawn, IssuerRegistered, IssuerRotated,
+    LiquidatorSet, MarketSet, ParamsSet, QueueSet,
 };
 
 #[contract]
@@ -87,6 +87,30 @@ impl IssuerRegistry {
         info.active = active;
         storage::set_issuer(e, &asset, &info);
         ActiveSet { asset, active }.publish(e);
+    }
+
+    /// Moves the issuer role to `new_issuer`, which must already be the SAC admin of `asset`.
+    #[only_owner]
+    pub fn rotate_issuer(
+        e: &Env,
+        asset: Address,
+        new_issuer: Address,
+    ) -> Result<(), RegistryError> {
+        storage::bump_instance(e);
+        let mut info = storage::issuer(e, &asset);
+        if StellarAssetClient::new(e, &asset).admin() != new_issuer {
+            return Err(RegistryError::NotAssetIssuer);
+        }
+        let old_issuer = info.issuer;
+        info.issuer = new_issuer.clone();
+        storage::set_issuer(e, &asset, &info);
+        IssuerRotated {
+            asset,
+            old_issuer,
+            new_issuer,
+        }
+        .publish(e);
+        Ok(())
     }
 
     /// Admin override for risk params (within hard ranges).
