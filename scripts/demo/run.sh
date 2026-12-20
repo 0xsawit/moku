@@ -29,6 +29,7 @@ case $WHICH in all | a | b | c) ;; *)
   exit 1
   ;;
 esac
+lock_testnet
 STARTED=$(date -u +%s)
 
 # ------------------------------------------------------------------ deployment

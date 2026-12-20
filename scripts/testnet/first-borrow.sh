@@ -7,6 +7,7 @@
 # (NAV - 2% haircut: limit ~686).
 
 source "$(dirname "$0")/lib.sh"
+lock_testnet
 
 AMOUNT=${1:-650}
 MARKET=$(dep market)
