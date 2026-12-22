@@ -566,8 +566,8 @@ export const ProtocolSections = ({
 
 					<div className={styles.footerBottom}>
 						<span className={styles.footerMeta}>
-							Stellar Hacks: Full Orbit · Testnet only · tTBILL and tUSDC are
-							mock assets
+							Stellar Hacks: Full Orbit · Currently on testnet · tTBILL and
+							tUSDC are mock assets
 						</span>
 						<span className={styles.footerMeta}>Built on Stellar Soroban</span>
 					</div>

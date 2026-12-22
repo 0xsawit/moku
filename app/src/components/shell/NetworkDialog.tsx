@@ -55,9 +55,9 @@ export const NetworkDialog = () => {
 				onClose={dismiss}
 			>
 				<p className={`small muted ${styles.text}`}>
-					Moku runs on Stellar {appNetwork}, and {name} only supports Stellar
-					Mainnet. It can't sign transactions here, and it has no network
-					setting to change.
+					Moku currently runs on Stellar {appNetwork}, and {name} only supports
+					Stellar Mainnet. It can't sign transactions here, and it has no
+					network setting to change.
 				</p>
 				<p className={`small muted ${styles.text}`}>
 					To borrow, lend or bid, connect a wallet that supports {appNetwork},
@@ -84,8 +84,8 @@ export const NetworkDialog = () => {
 			onClose={dismiss}
 		>
 			<p className={`small muted ${styles.text}`}>
-				Moku runs on Stellar {appNetwork}. Only you can change the network, in
-				the wallet itself.
+				Moku currently runs on Stellar {appNetwork}. Only you can change the
+				network, in the wallet itself.
 			</p>
 			<div className={`inset ${styles.route}`}>
 				<span className="badge dot b-bad">{walletNetwork}</span>

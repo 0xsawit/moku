@@ -168,8 +168,8 @@ const useGetStartedCard = (): ReactNode => {
 			<div className={styles.text}>
 				<span className={styles.title}>New here? Get test tokens</span>
 				<span className="small muted">
-					Moku runs on Stellar testnet with mock assets. Three quick steps and
-					this wallet can borrow, lend and repay.
+					Moku currently runs on Stellar testnet with mock assets. Three quick
+					steps and this wallet can borrow, lend and repay.
 				</span>
 			</div>
 			<CheckList
