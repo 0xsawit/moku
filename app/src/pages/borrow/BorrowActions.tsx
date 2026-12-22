@@ -1,4 +1,3 @@
-import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { WalletIcon } from "../../components/icons"
 import { AmountInput } from "../../components/ui/AmountInput"
@@ -9,6 +8,7 @@ import { KeyValues, type KeyValue } from "../../components/ui/Stats"
 import { TokenLine, type TokenSymbol } from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
+import { useWallet } from "../../hooks/useWallet"
 import {
 	formatBps,
 	formatHealth,
@@ -262,6 +262,7 @@ export const BorrowActions = ({
 	const [input, setInput] = useState("")
 	const [confirming, setConfirming] = useState(false)
 	const { run, busy } = useTx()
+	const { connect, ensureNetwork } = useWallet()
 
 	const unit = UNIT[tab]
 	const amount = parseAmount(input)
@@ -334,6 +335,11 @@ export const BorrowActions = ({
 		}
 	}
 
+	/** Opens the confirmation once the wallet can sign for this network. */
+	const review = async () => {
+		if (await ensureNetwork()) setConfirming(true)
+	}
+
 	const canSign = Boolean(b.address) && !b.watching
 	const actionLabel = !canSign
 		? b.watching
@@ -370,7 +376,7 @@ export const BorrowActions = ({
 				type="button"
 				className="btn btn-gold btn-lg"
 				disabled={canSign && (!amount || Boolean(plan.problem))}
-				onClick={() => (canSign ? setConfirming(true) : void connectWallet())}
+				onClick={() => void (canSign ? review() : connect())}
 			>
 				{actionLabel}
 			</button>

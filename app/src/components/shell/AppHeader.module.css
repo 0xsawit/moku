@@ -80,6 +80,16 @@
 	padding-right: 12px;
 }
 
+.networkBadge {
+	font-family: inherit;
+	cursor: pointer;
+	transition: border-color 160ms var(--ease);
+}
+
+.networkBadge:hover {
+	border-color: currentColor;
+}
+
 .avatar {
 	width: 18px;
 	height: 18px;

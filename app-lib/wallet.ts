@@ -3,13 +3,22 @@ import {
 	type Networks,
 	StellarWalletsKit,
 } from "@creit.tech/stellar-wallets-kit"
+import {
+	GHOSTSIG_ID,
+	GhostsigModule,
+} from "@creit.tech/stellar-wallets-kit/modules/ghostsig"
 import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils"
 import { Keypair, rpc, xdr } from "@stellar/stellar-sdk"
 import { allowHttp, networkPassphrase, rpcUrl, stellarNetwork } from "./env"
 
 // These wallets work on Local and Futurenet while the rest enforce or fail on
 // any networks beside Testnet and Mainnet. Filter below based on dApp config.
-const CUSTOM_NETWORK_WALLETS = new Set(["freighter", "xbull", "hana"])
+// Freighter is called Varial since Wallets Kit 2.8.
+const CUSTOM_NETWORK_WALLETS = new Set(["varial", "xbull", "hana"])
+
+// Wallets that can't sign for any network but Mainnet, so there is nothing the
+// user could switch. MetaMask: https://github.com/MetaMask/connect-stellar#supported-network
+const MAINNET_ONLY_WALLETS = new Set(["metamask"])
 
 let initialized = false
 
@@ -23,7 +32,11 @@ const ensureWalletKit = () => {
 				? defaultModules({
 						filterBy: (m) => CUSTOM_NETWORK_WALLETS.has(m.productId),
 					})
-				: defaultModules(),
+				: [
+						...defaultModules({ filterBy: (m) => m.productId !== GHOSTSIG_ID }),
+						// Reports the network it was created with, Mainnet by default
+						new GhostsigModule({ network: networkPassphrase }),
+					],
 	})
 }
 
@@ -75,44 +88,93 @@ export const getWalletNetwork = async (): Promise<{
 	}
 }
 
+export interface ConnectedWallet {
+	id: string
+	/** The wallet's product name, e.g. "Varial" */
+	name: string
+	/** It can't sign for any other network, so it can't be switched either */
+	mainnetOnly: boolean
+}
+
+/** The wallet the user picked, if the kit (still) knows it. */
+const connectedWallet = (): ConnectedWallet | undefined => {
+	try {
+		const { productId, productName } = StellarWalletsKit.selectedModule
+		return {
+			id: productId,
+			name: productName,
+			mainnetOnly: MAINNET_ONLY_WALLETS.has(productId),
+		}
+	} catch {
+		return undefined
+	}
+}
+
 /**
  * Watch the network the wallet itself reports. Extensions emit no event when
  * the user switches networks, so this polls `getNetwork` — the only available
- * signal. The callback fires immediately with the current passphrase
- * (`undefined` when the wallet can't report one) and again on every change.
+ * signal — and asks again as soon as the user comes back to the page, which is
+ * when they just changed something in the wallet. The callback fires
+ * immediately with the current passphrase (`undefined` when the wallet can't
+ * report one) and again whenever the network or the picked wallet changes.
  *
  * Returns a cleanup function that stops polling. Only used in `onWalletChange`
  */
 const onWalletNetworkChange = (
-	cb: (networkPassphrase: string | undefined) => void,
+	cb: (
+		networkPassphrase: string | undefined,
+		wallet: ConnectedWallet | undefined,
+	) => void,
 	pollInterval = 3000,
 ): (() => void) => {
 	let last: string | undefined
+	let lastWallet: string | undefined
 	let first = true
 	let timeoutId: ReturnType<typeof setTimeout> | null = null
+	let polling = false
 	let stopped = false
 
 	const poll = async () => {
+		if (polling) return
+		polling = true
+		if (timeoutId != null) clearTimeout(timeoutId)
 		const { networkPassphrase } = await getWalletNetwork()
+		polling = false
 		if (stopped) return
-		if (first || networkPassphrase !== last) {
+		const wallet = connectedWallet()
+		if (first || networkPassphrase !== last || wallet?.id !== lastWallet) {
 			first = false
 			last = networkPassphrase
-			cb(networkPassphrase)
+			lastWallet = wallet?.id
+			cb(networkPassphrase, wallet)
 		}
 		timeoutId = setTimeout(() => void poll(), pollInterval)
 	}
+	const pollNow = () => {
+		if (document.visibilityState === "visible") void poll()
+	}
 	void poll()
+	window.addEventListener("focus", pollNow)
+	document.addEventListener("visibilitychange", pollNow)
 
 	return () => {
 		stopped = true
 		if (timeoutId != null) clearTimeout(timeoutId)
+		window.removeEventListener("focus", pollNow)
+		document.removeEventListener("visibilitychange", pollNow)
 	}
 }
 
 export interface WalletState {
 	address: string | undefined
 	networkPassphrase: string | undefined
+	wallet: ConnectedWallet | undefined
+}
+
+const DISCONNECTED: WalletState = {
+	address: undefined,
+	networkPassphrase: undefined,
+	wallet: undefined,
 }
 
 /**
@@ -139,11 +201,11 @@ export const onWalletChange = (
 			// logic below if we have an address.
 			const { address } = event.payload
 			if (address) {
-				stopPoll = onWalletNetworkChange((networkPassphrase) =>
-					cb({ address, networkPassphrase }),
+				stopPoll = onWalletNetworkChange((networkPassphrase, wallet) =>
+					cb({ address, networkPassphrase, wallet }),
 				)
 			} else {
-				cb({ address: undefined, networkPassphrase: undefined })
+				cb(DISCONNECTED)
 			}
 		},
 	)
@@ -151,7 +213,7 @@ export const onWalletChange = (
 	const stopDisconnect = StellarWalletsKit.on(KitEventType.DISCONNECT, () => {
 		stopPoll?.()
 		stopPoll = undefined
-		cb({ address: undefined, networkPassphrase: undefined })
+		cb(DISCONNECTED)
 	})
 
 	return () => {

@@ -79,7 +79,7 @@ const markAddressDismissed = (address: string) => {
  * Shown only while a step is missing for the connected wallet.
  */
 export const GetStarted = () => {
-	const { address, watching } = useWallet()
+	const { address, watching, ensureNetwork } = useWallet()
 	const wallet = useWalletAssets(address)
 	const { track } = useTx()
 	const { addNotification } = useNotification()
@@ -150,6 +150,8 @@ export const GetStarted = () => {
 
 	/** Runs every missing step in order, stopping at the first failure. */
 	const runAll = async () => {
+		// before Friendbot: a wallet that can't sign here has no use for the XLM
+		if (!(await ensureNetwork())) return
 		for (const step of ["fund", "trust", "tokens"] as const) {
 			if (done[step]) continue
 			if (!(await runStep(step))) return

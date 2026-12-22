@@ -132,7 +132,8 @@ For the testnet app, generate the clients once and run Vite alone.)
   `/issuer?watch=GBEDFFM4VNCLCIZRIMVI6VDCWRYFX35WF22WCC7DF2236GYSFMBNYXCS` (the issuer).
 - **Try it with a fresh wallet:** Borrow and Lend show a "Get test tokens" card: test XLM
   from Friendbot, the tTBILL and USDC trustlines (signed in your wallet), then the faucet
-  allowlists the wallet for tTBILL and sends 1,000 tTBILL and 5,000 tUSDC.
+  allowlists the wallet for tTBILL and sends 1,000 tTBILL and 5,000 tUSDC. Use a wallet that
+  supports testnet, such as Varial (formerly Freighter); MetaMask only supports Stellar mainnet.
 
 ### Faucet
 

@@ -27,7 +27,7 @@ export interface ContractTx<T> {
  * transaction at a time; `pending` names the one in flight.
  */
 export const useTx = () => {
-	const { address, signTransaction, watching } = useWallet()
+	const { address, signTransaction, watching, ensureNetwork } = useWallet()
 	const { addNotification } = useNotification()
 	const queryClient = useQueryClient()
 	const [pending, setPending] = useState<string>()
@@ -51,6 +51,9 @@ export const useTx = () => {
 			}
 			setPending(label)
 			try {
+				// asks to switch the wallet if needed, then carries on
+				if (!(await ensureNetwork()))
+					return { ok: false, error: "The wallet is on another network." }
 				const { value, hash } = await task(address, signTransaction)
 				addNotification(
 					`${label}: confirmed.`,
@@ -77,7 +80,14 @@ export const useTx = () => {
 				setPending(undefined)
 			}
 		},
-		[address, watching, signTransaction, addNotification, queryClient],
+		[
+			address,
+			watching,
+			signTransaction,
+			ensureNetwork,
+			addNotification,
+			queryClient,
+		],
 	)
 
 	/** A contract call built with clients whose source account is the wallet. */

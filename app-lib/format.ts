@@ -4,11 +4,16 @@ import { NETWORK_PASSPHRASES, networkPassphrase, stellarNetwork } from "./env"
 export const shortAddress = (addr: string): string =>
 	`${addr.slice(0, 4)}...${addr.slice(-4)}`
 
-/** Human-friendly network label (STANDALONE → Local; otherwise capitalized). */
+/**
+ * Human-friendly network label (STANDALONE → Local, PUBLIC → Mainnet;
+ * otherwise capitalized).
+ */
 export const formatNetworkName = (name: string): string =>
 	name === "STANDALONE"
 		? "Local"
-		: name.charAt(0).toUpperCase() + name.slice(1).toLowerCase()
+		: name === "PUBLIC"
+			? "Mainnet"
+			: name.charAt(0).toUpperCase() + name.slice(1).toLowerCase()
 
 /** Reverse lookup of a network passphrase to its network name. */
 const passphraseToName: Record<string, string> = Object.fromEntries(
