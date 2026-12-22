@@ -39,5 +39,9 @@ cd app && npx vite     # http://localhost:5173, add ?watch=G... to view an accou
 - The tTBILL price needs a fresh NAV at least every 26 h while the US market is open:
   `npm run testnet:prices` (needs the `moku-issuer`, `moku-pub-a`, `moku-pub-b` keys).
   `npm run testnet:prices:schedule -- install` does it every 6 h with a systemd user timer.
+- If a call fails with "exceeds the maximum uint32 value", testnet's Soroban state is over its target
+  size and storage rent is 100x or more its normal price. `npm run testnet:extend` shows what it costs
+  to prepay the rent on our contracts for 14 days; add `-- --send` to pay it from new Friendbot accounts
+  (no `moku-*` keys). It has to be repeated when the days run out and the price is still high.
 - tUSDC and tTBILL, the issuer and the NAV publishers are mocks; the Reflector, RedStone and Chainlink USDC feeds are real.
 - Contract IDs: `deployments/testnet.json` (also in README and `scaffold.yml`; keep the three in sync after a redeploy).

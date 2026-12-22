@@ -14,6 +14,7 @@
     "testnet:prices": "bash scripts/testnet/publish-prices.sh",
     "testnet:prices:schedule": "bash scripts/testnet/schedule-prices.sh",
     "testnet:borrow": "bash scripts/testnet/first-borrow.sh",
+    "testnet:extend": "node scripts/testnet/extend-ttl.mjs",
     "demo": "bash scripts/demo/run.sh"
   },
   "workspaces": [
