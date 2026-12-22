@@ -1,5 +1,10 @@
 {
 	"files": [],
+	// Vercel type-checks api/ with this file and doesn't follow "references".
+	// Without this it can't see Node's `process`; `tsc -b` doesn't use it.
+	"compilerOptions": {
+		"types": ["node"]
+	},
 	"references": [
 		{ "path": "./tsconfig.app.json" },
 		{ "path": "./tsconfig.node.json" }

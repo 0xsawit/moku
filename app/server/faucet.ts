@@ -132,7 +132,7 @@ export const runFaucet = async (
 		return { sent: { tbill: "0", usdc: "0" }, authorized: true }
 
 	const sourceResult = await sourcePromise
-	if (!sourceResult.ok) throw sourceResult.err
+	if ("err" in sourceResult) throw sourceResult.err
 	const source = sourceResult.account
 	const builder = new TransactionBuilder(source, {
 		fee: BASE_FEE,
