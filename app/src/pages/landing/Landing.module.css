@@ -1160,7 +1160,10 @@
 @media (max-width: 768px) {
 	.headerInner {
 		padding: 14px 20px;
-		grid-template-columns: auto 1fr auto;
+		/* the nav is hidden here, so only the logo and the actions are left */
+		grid-template-columns: auto auto;
+		justify-content: space-between;
+		gap: 16px;
 	}
 
 	.navGroup {
