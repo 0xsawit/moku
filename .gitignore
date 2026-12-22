@@ -45,3 +45,6 @@ app-lib/clients/*
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Vercel CLI project link and build output
+.vercel

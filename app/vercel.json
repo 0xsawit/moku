@@ -1,4 +1,6 @@
 {
 	"$schema": "https://openapi.vercel.sh/vercel.json",
+	"ignoreCommand": "[ \"$VERCEL_GIT_COMMIT_REF\" != main ]",
+	"installCommand": "bash ../scripts/ci/vercel-install.sh",
 	"rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
 }

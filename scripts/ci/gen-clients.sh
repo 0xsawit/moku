@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Usage: gen-clients.sh [--deployed]
+#
 # Generate the TypeScript contract clients in app-lib/clients/ without the
 # scaffold plugin, for CI. `stellar scaffold build` does the same locally, but
 # the plugin is slow to install and needs a configured network.
@@ -7,8 +9,14 @@
 # so CI checks the app against the contracts in this commit. index.ts points
 # the shared clients at the testnet IDs in deployments/testnet.json, like a
 # `STELLAR_NETWORK=testnet stellar scaffold build` would.
+#
+# With --deployed the bindings come from the contracts on testnet instead, for
+# the Vercel build: it has no wasm, and the live app talks to those contracts.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+
+deployed=
+if [[ "${1:-}" == --deployed ]]; then deployed=1; fi
 
 wasm_dir=target/wasm32v1-none/release
 clients=app-lib/clients
@@ -21,8 +29,16 @@ declare -A ids=(
 )
 
 for name in "${!ids[@]}"; do
-	stellar contract bindings typescript \
-		--wasm "$wasm_dir/${name//-/_}.wasm" \
+	if [[ -n "$deployed" ]]; then
+		source=(
+			--contract-id "$(node -p "require('./deployments/testnet.json').${ids[$name]}")"
+			--rpc-url https://soroban-testnet.stellar.org
+			--network-passphrase "Test SDF Network ; September 2015"
+		)
+	else
+		source=(--wasm "$wasm_dir/${name//-/_}.wasm")
+	fi
+	stellar contract bindings typescript "${source[@]}" \
 		--output-dir "$clients/$name" \
 		--overwrite
 done

@@ -151,15 +151,19 @@ For local dev, put them in `app/.env` (gitignored); `vite` serves the same handl
 
 ### Deploy to Vercel
 
-The generated clients aren't committed, so build where they exist and upload the output.
-Run from `app/` (the Vercel project root):
+Every push to `main` deploys to production; other branches are skipped. Vercel builds with
+`app` as the project's Root Directory and `scripts/ci/vercel-install.sh` as the install step,
+which generates the clients from the contracts deployed on testnet. An app change that needs a
+new contract method therefore builds only after the redeploy that updates
+`deployments/testnet.json`; until then the previous version stays live.
+
+To set up a new project, or to deploy by hand, run from the repo root:
 
 ```bash
-vercel link
+vercel link        # in the project settings, set Root Directory to `app`
 stellar keys secret moku-issuer | vercel env add FAUCET_TBILL_ISSUER_SECRET production
 stellar keys secret moku-usdc | vercel env add FAUCET_USDC_ISSUER_SECRET production
-vercel pull --yes --environment=production
-vercel build --prod && vercel deploy --prebuilt --prod
+vercel deploy --prod
 ```
 
 `app/vercel.json` sends every path except `/api/*` to `index.html`, so links like
