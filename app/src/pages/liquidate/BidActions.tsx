@@ -1,4 +1,3 @@
-import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { GavelIcon, WalletIcon } from "../../components/icons"
 import { AmountInput } from "../../components/ui/AmountInput"
@@ -9,6 +8,7 @@ import { TokenLine } from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNow } from "../../hooks/useNow"
+import { useWallet } from "../../hooks/useWallet"
 import {
 	auctionPrice,
 	bonusAt,
@@ -48,6 +48,7 @@ export const BidActions = ({
 	const [input, setInput] = useState("")
 	const [confirming, setConfirming] = useState(false)
 	const { run, busy } = useTx()
+	const { connect, ensureNetwork } = useWallet()
 
 	const p = row?.position
 	const a = p?.auction
@@ -144,6 +145,11 @@ export const BidActions = ({
 		}
 	}
 
+	/** Opens the confirmation once the wallet can sign for this network. */
+	const review = async () => {
+		if (await ensureNetwork()) setConfirming(true)
+	}
+
 	const label = !canSign
 		? l.watching
 			? "Connect a wallet to sign"
@@ -205,7 +211,7 @@ export const BidActions = ({
 				type="button"
 				className="btn btn-gold btn-lg"
 				disabled={canSign && (!amount || Boolean(problem) || busy)}
-				onClick={() => (canSign ? setConfirming(true) : void connectWallet())}
+				onClick={() => void (canSign ? review() : connect())}
 			>
 				<GavelIcon />
 				{label}

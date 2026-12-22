@@ -1,5 +1,4 @@
-import { networkStatus } from "@stellar-scaffold/app-lib/format"
-import { connectWallet, profileModal } from "@stellar-scaffold/app-lib/wallet"
+import { profileModal } from "@stellar-scaffold/app-lib/wallet"
 import { Link, NavLink } from "react-router-dom"
 import { TTBILL } from "../../config/deployment"
 import { useWalletAssets } from "../../data/account"
@@ -64,18 +63,27 @@ const AccessBadge = ({ address }: { address: string }) => {
 }
 
 const WalletControl = () => {
-	const { address, isPending, networkPassphrase, watching } = useWallet()
-	const connect = (
+	const {
+		address,
+		isPending,
+		watching,
+		wallet,
+		network,
+		wrongNetwork,
+		connect,
+		showNetworkPrompt,
+	} = useWallet()
+	const connectButton = (
 		<button
 			type="button"
 			className="btn btn-gold btn-pill btn-md"
-			onClick={() => void connectWallet()}
+			onClick={() => void connect()}
 			disabled={isPending}
 		>
 			{isPending ? "Loading…" : "Connect wallet"}
 		</button>
 	)
-	if (!address) return connect
+	if (!address) return connectButton
 	if (watching) {
 		return (
 			<>
@@ -86,19 +94,28 @@ const WalletControl = () => {
 					Watching {shortAddr(address)}
 				</span>
 				<AccessBadge address={address} />
-				{connect}
+				{connectButton}
 			</>
 		)
 	}
-	const network = networkStatus(address, networkPassphrase)
 	return (
 		<>
-			{network.state === "mismatch" && (
-				<span className="badge dot b-bad" title={network.title}>
-					Wrong network
-				</span>
+			{wrongNetwork ? (
+				<button
+					type="button"
+					className={`badge dot b-bad ${styles.networkBadge}`}
+					onClick={showNetworkPrompt}
+					title={
+						wallet?.mainnetOnly
+							? `${wallet.name} doesn't support ${network.appNetwork}.`
+							: network.title
+					}
+				>
+					{wallet?.mainnetOnly ? "Mainnet-only wallet" : "Wrong network"}
+				</button>
+			) : (
+				<AccessBadge address={address} />
 			)}
-			<AccessBadge address={address} />
 			<button
 				type="button"
 				className={`btn btn-pill btn-md ${styles.wallet}`}

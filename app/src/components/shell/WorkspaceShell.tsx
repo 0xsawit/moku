@@ -1,5 +1,6 @@
 import { WalletProvider } from "../../providers/WalletProvider"
 import { AppLayout } from "./AppLayout"
+import { NetworkDialog } from "./NetworkDialog"
 
 /**
  * Wraps workspace routes with WalletProvider so LandingPage does not download
@@ -8,6 +9,7 @@ import { AppLayout } from "./AppLayout"
 const WorkspaceShell = () => (
 	<WalletProvider>
 		<AppLayout />
+		<NetworkDialog />
 	</WalletProvider>
 )
 

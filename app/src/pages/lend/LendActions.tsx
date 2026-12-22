@@ -1,4 +1,3 @@
-import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { AmountInput } from "../../components/ui/AmountInput"
 import { Segmented } from "../../components/ui/Segmented"
@@ -6,6 +5,7 @@ import { KeyValues, type KeyValue } from "../../components/ui/Stats"
 import { TokenLine } from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
+import { useWallet } from "../../hooks/useWallet"
 import { formatBps, formatToken, formatUsd } from "../../lib/format"
 import { supplyAprBps } from "../../lib/rates"
 import { amountToInput, BPS, minBig, parseAmount } from "../../lib/units"
@@ -22,6 +22,7 @@ export const LendActions = ({ l }: { l: Lender }) => {
 	/** The user asked for everything: burn every share, not a rounded amount */
 	const [all, setAll] = useState(false)
 	const { run, busy } = useTx()
+	const { connect } = useWallet()
 
 	const m = l.market
 	const amount = parseAmount(input)
@@ -165,7 +166,7 @@ export const LendActions = ({ l }: { l: Lender }) => {
 				type="button"
 				className="btn btn-gold btn-lg"
 				disabled={canSign && (!amount || Boolean(problem) || busy)}
-				onClick={() => (canSign ? void submit() : void connectWallet())}
+				onClick={() => (canSign ? void submit() : void connect())}
 			>
 				{busy ? "Waiting for the network…" : label}
 			</button>

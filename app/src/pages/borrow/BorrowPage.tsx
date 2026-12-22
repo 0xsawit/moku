@@ -1,4 +1,3 @@
-import { connectWallet } from "@stellar-scaffold/app-lib/wallet"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { GetStarted } from "../../components/onboarding/GetStarted"
@@ -10,6 +9,7 @@ import { HeroStat, Money } from "../../components/ui/Stats"
 import { MOCK_FUND_YIELD_BPS } from "../../config/deployment"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
+import { useWallet } from "../../hooks/useWallet"
 import {
 	formatBps,
 	formatHealth,
@@ -209,6 +209,7 @@ const Positions = ({
 	b: Borrower
 	onAction: (tab: BorrowTab) => void
 }) => {
+	const { connect } = useWallet()
 	const collateral = b.position?.collateral ?? 0n
 	const debt = b.position?.debt ?? 0n
 	return (
@@ -221,7 +222,7 @@ const Positions = ({
 						<button
 							type="button"
 							className="btn btn-gold btn-md"
-							onClick={() => void connectWallet()}
+							onClick={() => void connect()}
 						>
 							Connect wallet
 						</button>
