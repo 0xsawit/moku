@@ -3,6 +3,7 @@ import { useState } from "react"
 import { UndoIcon } from "../../components/icons"
 import { CheckList } from "../../components/ui/CheckList"
 import { Modal } from "../../components/ui/Modal"
+import { Spinner } from "../../components/ui/Spinner"
 import { KeyValues } from "../../components/ui/Stats"
 import { AddressChip } from "../../components/ui/Token"
 import { deployment, TTBILL } from "../../config/deployment"
@@ -149,7 +150,7 @@ export const ClawbackModal = ({
 							disabled={busy}
 							onClick={() => void confirm()}
 						>
-							<UndoIcon />
+							{busy ? <Spinner /> : <UndoIcon />}
 							{step === "clawback"
 								? "1/2 Clawing back…"
 								: step === "reconcile"

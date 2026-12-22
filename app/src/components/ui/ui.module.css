@@ -209,18 +209,43 @@
 	max-height: 100vh;
 	width: 100%;
 	color: var(--tx);
+	align-items: center;
+	justify-content: center;
+	/* closing: stays in the top layer until it has faded, but takes no clicks */
+	opacity: 0;
+	pointer-events: none;
+	transition:
+		opacity var(--dur-fast) var(--ease),
+		overlay var(--dur-fast) allow-discrete,
+		display var(--dur-fast) allow-discrete;
 }
 
 .dialog::backdrop {
 	background: var(--scrim);
 	backdrop-filter: blur(6px);
 	-webkit-backdrop-filter: blur(6px);
+	opacity: 0;
+	transition:
+		opacity var(--dur-fast) var(--ease),
+		overlay var(--dur-fast) allow-discrete,
+		display var(--dur-fast) allow-discrete;
 }
 
 .dialog[open] {
 	display: flex;
-	align-items: center;
-	justify-content: center;
+	pointer-events: auto;
+}
+
+.dialog[open],
+.dialog[open]::backdrop {
+	opacity: 1;
+}
+
+@starting-style {
+	.dialog[open],
+	.dialog[open]::backdrop {
+		opacity: 0;
+	}
 }
 
 .dialogPanel {
@@ -231,6 +256,18 @@
 	gap: 16px;
 	background: rgba(13, 17, 24, 0.94);
 	border-color: var(--glass-border-hover);
+	transform: scale(0.98);
+	transition: transform var(--dur-base) var(--ease);
+}
+
+.dialog[open] .dialogPanel {
+	transform: none;
+}
+
+@starting-style {
+	.dialog[open] .dialogPanel {
+		transform: scale(0.98);
+	}
 }
 
 .dialogHead {
@@ -245,6 +282,38 @@
 	line-height: 28px;
 	font-weight: 500;
 	letter-spacing: -0.02em;
+}
+
+/* ---------- collapse ---------- */
+
+.collapse {
+	display: grid;
+	grid-template-rows: 0fr;
+	margin-top: calc(var(--gap) * -1);
+	opacity: 0;
+	transition:
+		grid-template-rows var(--dur-fast) var(--ease),
+		margin-top var(--dur-fast) var(--ease),
+		opacity var(--dur-fast) var(--ease);
+}
+
+.collapse[data-open] {
+	grid-template-rows: 1fr;
+	margin-top: 0;
+	opacity: 1;
+	transition-duration: var(--dur-base);
+}
+
+.collapseBody {
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+}
+
+/* Once open, let shadows and focus rings out again. */
+.collapse[data-open] .collapseBody {
+	overflow: visible;
+	transition: overflow 0s var(--dur-base) allow-discrete;
 }
 
 /* ---------- checklist ---------- */

@@ -1,6 +1,7 @@
 import { useId, useState } from "react"
 import { Notice } from "../../components/ui/Notice"
 import { Segmented } from "../../components/ui/Segmented"
+import { Spinner } from "../../components/ui/Spinner"
 import { KeyValues } from "../../components/ui/Stats"
 import { deployment, ORACLE_ASSET } from "../../config/deployment"
 import { keys } from "../../data/protocol"
@@ -167,6 +168,7 @@ const NavForm = ({ d }: { d: IssuerDesk }) => {
 				disabled={!isPublisher || !nav || busy}
 				onClick={() => void submit()}
 			>
+				{busy && <Spinner />}
 				{busy
 					? "Waiting for the network…"
 					: !d.isIssuer

@@ -1,3 +1,4 @@
+import { Figure } from "./Stats"
 import styles from "./ui.module.css"
 
 /**
@@ -31,7 +32,9 @@ export const Meter = ({
 					</span>
 				)}
 			</div>
-			<div className={`num ${styles.meterValue}`}>{value}</div>
+			<div className={`num ${styles.meterValue}`}>
+				<Figure value={value} />
+			</div>
 			<div
 				role="progressbar"
 				aria-label={label}

@@ -85,12 +85,19 @@
 	left: 0;
 	right: 0;
 	z-index: 40;
+	view-transition-name: app-header;
 	border-bottom: 1px solid transparent;
 	background-color: transparent;
 	transition:
 		background-color 200ms var(--lp-ease),
 		border-color 200ms var(--lp-ease),
 		backdrop-filter 200ms var(--lp-ease);
+}
+
+/* A named header is its own backdrop root, which would switch off the blur of
+   the open mobile menu inside it. */
+.header:has(.mobileDrawer) {
+	view-transition-name: none;
 }
 
 .headerScrolled {
@@ -114,6 +121,7 @@
 	display: inline-flex;
 	align-items: center;
 	line-height: 0;
+	view-transition-name: moku-logo;
 	transition: opacity 160ms var(--lp-ease);
 }
 
@@ -207,6 +215,16 @@
 	background-color: rgba(7, 9, 13, 0.92);
 	backdrop-filter: blur(22px);
 	-webkit-backdrop-filter: blur(22px);
+	transition:
+		opacity var(--dur-fast) var(--lp-ease),
+		transform var(--dur-fast) var(--lp-ease);
+}
+
+@starting-style {
+	.mobileDrawer {
+		opacity: 0;
+		transform: translateY(-8px);
+	}
 }
 
 .mobileLink {
@@ -308,6 +326,59 @@
 	justify-content: center;
 	gap: 36px;
 	min-height: min(600px, calc(100dvh - 176px));
+}
+
+/* First visit: the copy arrives in reading order, done within 600ms. The title
+   doesn't wait, so the page isn't slower to read. */
+.heroEnter .heroTitle,
+.heroEnter .heroLead,
+.heroEnter .primaryCta,
+.heroEnter .heroNote {
+	animation: hero-enter 360ms var(--lp-ease) backwards;
+}
+
+.heroEnter .heroLead {
+	animation-delay: 80ms;
+}
+
+.heroEnter .primaryCta {
+	animation-delay: 160ms;
+}
+
+.heroEnter .heroNote {
+	animation-delay: 240ms;
+}
+
+/* The rings come up slowly behind the copy. */
+.heroEnter .orbitalCanvas {
+	transform-origin: 65% 45%;
+	animation: rings-enter 1100ms ease-out 120ms backwards;
+}
+
+@keyframes rings-enter {
+	from {
+		opacity: 0;
+		transform: scale(0.94);
+	}
+}
+
+@keyframes hero-enter {
+	from {
+		opacity: 0;
+		transform: translateY(14px);
+	}
+}
+
+/* Sections below the fold, see Reveal.tsx */
+.revealHidden {
+	opacity: 0;
+	transform: translateY(16px);
+}
+
+.revealShown {
+	transition:
+		opacity 480ms var(--lp-ease),
+		transform 480ms var(--lp-ease);
 }
 
 /* Precision architectural corner ticks (Morpho detail) */
@@ -747,6 +818,7 @@
 }
 
 .tabList {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
@@ -756,7 +828,27 @@
 	border: 1px solid var(--lp-hairline);
 }
 
+/* The pill behind the selected tab, placed by useIndicator. */
+.tabList::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 3px;
+	bottom: 3px;
+	width: var(--w, 0);
+	border-radius: 7px;
+	background-color: rgba(255, 255, 255, 0.1);
+	transform: translateX(var(--x, 0));
+}
+
+.tabList[data-glide]::before {
+	transition:
+		transform var(--dur-base) var(--lp-ease),
+		width var(--dur-base) var(--lp-ease);
+}
+
 .tabItem {
+	position: relative;
 	padding: 7px 14px;
 	border: none;
 	border-radius: 7px;
@@ -766,9 +858,7 @@
 	font-size: var(--lp-text-sm);
 	font-weight: 500;
 	cursor: pointer;
-	transition:
-		background-color 160ms var(--lp-ease),
-		color 160ms var(--lp-ease);
+	transition: color 160ms var(--lp-ease);
 }
 
 .tabItem:hover {
@@ -776,7 +866,6 @@
 }
 
 .tabItemActive {
-	background-color: rgba(255, 255, 255, 0.1);
 	color: var(--lp-text);
 }
 
@@ -806,6 +895,16 @@
 .codePanel {
 	padding: 24px 26px;
 	background-color: rgba(7, 9, 13, 0.45);
+}
+
+.codeView {
+	animation: code-view-in var(--dur-base) var(--lp-ease);
+}
+
+@keyframes code-view-in {
+	from {
+		opacity: 0;
+	}
 }
 
 .codePre {
@@ -1079,6 +1178,11 @@
 
 	.heroInner {
 		padding: 20px 20px 44px;
+	}
+
+	/* where the rings are centred on small screens */
+	.heroEnter .orbitalCanvas {
+		transform-origin: 56% 34%;
 	}
 
 	.heroFrame {

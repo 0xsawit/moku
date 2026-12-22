@@ -1,6 +1,7 @@
 import { StrKey } from "@stellar/stellar-sdk"
 import { useId, useState } from "react"
 import { Modal } from "./Modal"
+import { Spinner } from "./Spinner"
 import styles from "./ui.module.css"
 
 /** A dialog that asks for one Stellar account and runs an action with it. */
@@ -64,6 +65,7 @@ export const AddressPrompt = ({
 					})
 				}
 			>
+				{busy && <Spinner />}
 				{busy ? "Waiting for the network…" : confirmLabel}
 			</button>
 		</Modal>

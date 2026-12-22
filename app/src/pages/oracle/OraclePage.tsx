@@ -8,6 +8,7 @@ import { deployment } from "../../config/deployment"
 import { pricePushesIn, useEvents } from "../../data/activity"
 import { type OracleData, useOracle } from "../../data/protocol"
 import { useNow } from "../../hooks/useNow"
+import { useReveal } from "../../hooks/useReveal"
 import { formatAge, formatPrice, shortAddr, timeAgo } from "../../lib/format"
 import {
 	bpsFrom,
@@ -130,6 +131,8 @@ const OraclePage = () => {
 	const events = useEvents()
 	const o = (asset === "tTBILL" ? ttbill : usdc).data
 	const key = asset === "tTBILL" ? "ttbill" : "usdc"
+	const reveal = useReveal(Boolean(o))
+	const revealEvents = useReveal(!events.isPending)
 
 	const pushes = useMemo(
 		() => pricePushesIn(events.data ?? [], key),
@@ -292,7 +295,7 @@ const OraclePage = () => {
 			<div className="columns">
 				<div className="col-main">
 					{asset === "tTBILL" && o && (
-						<section className={`glass ${styles.section}`}>
+						<section className={`glass ${styles.section} ${reveal}`}>
 							<div className={styles.chartHead}>
 								<div>
 									<h2 className="cap">tTBILL price by source (USD)</h2>
@@ -353,7 +356,7 @@ const OraclePage = () => {
 										<th className="cap">Rule</th>
 									</tr>
 								</thead>
-								<tbody>
+								<tbody className={reveal}>
 									{!o && (
 										<tr>
 											<td colSpan={6} className="empty">
@@ -461,7 +464,7 @@ const OraclePage = () => {
 								{events.isPending ? "Loading events…" : "No events yet."}
 							</span>
 						)}
-						<div className={styles.events}>
+						<div className={`${styles.events} ${revealEvents}`}>
 							{oracleEvents.map((e) => (
 								<a
 									key={e.id}

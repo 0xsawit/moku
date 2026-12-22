@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useLayoutEffect, useRef } from "react"
 import styles from "./Landing.module.css"
 
 interface RingSpec {
@@ -117,7 +117,9 @@ const projectRingPoint = (
 export const OrbitalVaultCanvas = () => {
 	const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
-	useEffect(() => {
+	// A layout effect: React holds back normal effects until a page transition
+	// ends, and the rings would pop in late.
+	useLayoutEffect(() => {
 		const canvas = canvasRef.current
 		if (!canvas) return
 		const ctx = canvas.getContext("2d")
@@ -411,8 +413,9 @@ export const OrbitalVaultCanvas = () => {
 		drawFrame(elapsed)
 
 		const ro = new ResizeObserver(() => {
+			// resizing clears the canvas, so draw before the browser paints
 			resize()
-			if (reduceMotion) drawFrame(elapsed)
+			drawFrame(elapsed)
 		})
 		ro.observe(canvas)
 

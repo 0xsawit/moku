@@ -105,7 +105,8 @@ export const PriceHistory = memo(
 		const x = (t: number) => LEFT + ((RIGHT - LEFT) * (t - from)) / span
 		const y = (p: number) =>
 			TOP + ((BOTTOM - TOP) * (yTop - p)) / (yTop - yBottom)
-		const ticks = [yTop - pad, (yTop + yBottom) / 2, yBottom + pad]
+		// one line when every price is the same, not three on top of each other
+		const ticks = hi === lo ? [hi] : [hi, (hi + lo) / 2, lo]
 
 		return (
 			<svg

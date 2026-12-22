@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { AmountInput } from "../../components/ui/AmountInput"
 import { Segmented } from "../../components/ui/Segmented"
+import { Spinner } from "../../components/ui/Spinner"
 import { KeyValues, type KeyValue } from "../../components/ui/Stats"
 import { TokenLine } from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
@@ -168,6 +169,7 @@ export const LendActions = ({ l }: { l: Lender }) => {
 				disabled={canSign && (!amount || Boolean(problem) || busy)}
 				onClick={() => (canSign ? void submit() : void connect())}
 			>
+				{busy && <Spinner />}
 				{busy ? "Waiting for the network…" : label}
 			</button>
 			<p className="footnote">

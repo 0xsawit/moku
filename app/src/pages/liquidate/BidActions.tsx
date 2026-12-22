@@ -3,6 +3,7 @@ import { GavelIcon, WalletIcon } from "../../components/icons"
 import { AmountInput } from "../../components/ui/AmountInput"
 import { CheckList, type Check } from "../../components/ui/CheckList"
 import { Modal } from "../../components/ui/Modal"
+import { Spinner } from "../../components/ui/Spinner"
 import { KeyValues } from "../../components/ui/Stats"
 import { TokenLine } from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
@@ -268,7 +269,7 @@ export const BidActions = ({
 							disabled={busy}
 							onClick={() => void submit()}
 						>
-							<WalletIcon />
+							{busy ? <Spinner /> : <WalletIcon />}
 							{busy ? "Waiting for the network…" : "Sign with wallet"}
 						</button>
 					</>

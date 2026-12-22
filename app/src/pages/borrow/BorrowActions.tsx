@@ -2,8 +2,10 @@ import { useState } from "react"
 import { WalletIcon } from "../../components/icons"
 import { AmountInput } from "../../components/ui/AmountInput"
 import { CheckList, type Check } from "../../components/ui/CheckList"
+import { Collapse } from "../../components/ui/Collapse"
 import { Modal } from "../../components/ui/Modal"
 import { Segmented } from "../../components/ui/Segmented"
+import { Spinner } from "../../components/ui/Spinner"
 import { KeyValues, type KeyValue } from "../../components/ui/Stats"
 import { TokenLine, type TokenSymbol } from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
@@ -368,10 +370,12 @@ export const BorrowActions = ({
 				onPercent={fill}
 				disabled={!b.address}
 			/>
-			{b.address && b.view && next && (
-				<HealthPreview current={current} next={next.healthFactor} />
-			)}
-			{summary.length > 0 && <KeyValues boxed={false} rows={summary} />}
+			<Collapse open={Boolean(b.address && b.view && next)} gap={16}>
+				{next && <HealthPreview current={current} next={next.healthFactor} />}
+			</Collapse>
+			<Collapse open={summary.length > 0} gap={16}>
+				<KeyValues boxed={false} rows={summary} />
+			</Collapse>
 			<button
 				type="button"
 				className="btn btn-gold btn-lg"
@@ -443,7 +447,7 @@ export const BorrowActions = ({
 							disabled={busy}
 							onClick={() => void submit()}
 						>
-							<WalletIcon />
+							{busy ? <Spinner /> : <WalletIcon />}
 							{busy ? "Waiting for the network…" : "Sign with wallet"}
 						</button>
 					</>

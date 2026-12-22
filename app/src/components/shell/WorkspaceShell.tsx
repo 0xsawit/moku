@@ -3,8 +3,8 @@ import { AppLayout } from "./AppLayout"
 import { NetworkDialog } from "./NetworkDialog"
 
 /**
- * Wraps workspace routes with WalletProvider so LandingPage does not download
- * or initialize StellarWalletsKit on initial visit.
+ * Wraps workspace routes with WalletProvider so LandingPage never initializes
+ * StellarWalletsKit, and only downloads it once the page is idle (preloadApp).
  */
 const WorkspaceShell = () => (
 	<WalletProvider>

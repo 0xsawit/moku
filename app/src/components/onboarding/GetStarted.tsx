@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { TTBILL, TUSDC } from "../../config/deployment"
 import { useWalletAssets } from "../../data/account"
 import { keys } from "../../data/protocol"
@@ -10,6 +10,8 @@ import { describeError } from "../../lib/errors"
 import { fundWithFriendbot, requestTestTokens } from "../../lib/faucet"
 import { addTrustlines, EXPLORER_URL } from "../../lib/stellar"
 import { CheckList, type Check } from "../ui/CheckList"
+import { Collapse } from "../ui/Collapse"
+import { Spinner } from "../ui/Spinner"
 import styles from "./GetStarted.module.css"
 
 type Step = "fund" | "trust" | "tokens"
@@ -76,9 +78,9 @@ const markAddressDismissed = (address: string) => {
  * Three steps from a fresh wallet to one that can use Moku on testnet:
  * XLM from Friendbot, tTBILL and USDC trustlines (the wallet signs), then
  * the faucet allowlists the wallet and sends 1,000 tTBILL and 5,000 tUSDC.
- * Shown only while a step is missing for the connected wallet.
+ * Null unless a step is missing for the connected wallet.
  */
-export const GetStarted = () => {
+const useGetStartedCard = (): ReactNode => {
 	const { address, watching, ensureNetwork } = useWallet()
 	const wallet = useWalletAssets(address)
 	const { track } = useTx()
@@ -187,6 +189,7 @@ export const GetStarted = () => {
 					disabled={running !== undefined}
 					onClick={() => void runAll()}
 				>
+					{running && <Spinner />}
 					{running ? `${LABEL[running]}…` : LABEL[next]}
 				</button>
 				<button
@@ -201,5 +204,15 @@ export const GetStarted = () => {
 				</button>
 			</div>
 		</section>
+	)
+}
+
+/** The onboarding card. The page below makes room for it, and closes up after. */
+export const GetStarted = () => {
+	const card = useGetStartedCard()
+	return (
+		<Collapse open={card !== null} gap={24}>
+			{card}
+		</Collapse>
 	)
 }

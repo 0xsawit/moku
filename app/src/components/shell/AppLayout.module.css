@@ -10,6 +10,11 @@
 }
 
 .main {
+	min-width: 0;
+}
+
+/* One page; it moves as a whole when the route changes. */
+.view {
 	display: flex;
 	flex-direction: column;
 	gap: 24px;

@@ -2,6 +2,8 @@
 	position: sticky;
 	top: 0;
 	z-index: 40;
+	/* its own layer in page transitions, so the page passes below it */
+	view-transition-name: app-header;
 	border-bottom: 1px solid var(--line);
 	background: rgba(7, 9, 13, 0.78);
 	backdrop-filter: blur(20px);
@@ -22,6 +24,7 @@
 	display: inline-flex;
 	align-items: center;
 	line-height: 0;
+	view-transition-name: moku-logo;
 	transition: opacity 160ms var(--ease);
 }
 
@@ -30,6 +33,7 @@
 }
 
 .nav {
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -56,14 +60,22 @@
 	color: var(--tx);
 }
 
-.active::after {
+/* The gold line under the active tab, placed by useIndicator. */
+.nav::after {
 	content: "";
 	position: absolute;
 	left: 0;
-	right: 0;
 	bottom: -15px;
+	width: var(--w, 0);
 	height: 1.5px;
 	background: var(--gold);
+	transform: translateX(var(--x, 0));
+}
+
+.nav[data-glide]::after {
+	transition:
+		transform var(--dur-base) var(--ease),
+		width var(--dur-base) var(--ease);
 }
 
 .right {
@@ -94,11 +106,7 @@
 	width: 18px;
 	height: 18px;
 	border-radius: 50%;
-	background: linear-gradient(
-		135deg,
-		var(--gold),
-		rgba(255, 255, 255, 0.25)
-	);
+	background: linear-gradient(135deg, var(--gold), rgba(255, 255, 255, 0.25));
 	flex-shrink: 0;
 }
 
@@ -131,7 +139,7 @@
 		white-space: nowrap;
 	}
 
-	.active::after {
+	.nav::after {
 		bottom: 0;
 	}
 }
