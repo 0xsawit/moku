@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react"
+import { usePresence } from "../../hooks/usePresence"
 import { useWallet } from "../../hooks/useWallet"
 import { CloseIcon } from "../icons"
 import styles from "./ui.module.css"
@@ -9,6 +10,8 @@ import styles from "./ui.module.css"
  *
  * It closes while the user picks a wallet: the kit's wallet list is a plain
  * element, so it would open behind this dialog and couldn't be clicked.
+ *
+ * The content stays as it was while the dialog fades out (see .dialog).
  */
 export const Modal = ({
 	open,
@@ -27,6 +30,8 @@ export const Modal = ({
 	const titleId = useId()
 	const { choosing } = useWallet()
 	const shown = open && !choosing
+	const heading = usePresence(open, title)
+	const content = usePresence(open, children)
 
 	useEffect(() => {
 		const dialog = ref.current
@@ -50,14 +55,14 @@ export const Modal = ({
 				if (e.target === e.currentTarget) onClose()
 			}}
 		>
-			{open && (
+			{heading !== undefined && (
 				<div
 					className={`glass ${styles.dialogPanel}`}
 					style={{ maxWidth: width }}
 				>
 					<div className={styles.dialogHead}>
 						<h2 id={titleId} className={styles.dialogTitle}>
-							{title}
+							{heading}
 						</h2>
 						<button
 							type="button"
@@ -68,7 +73,7 @@ export const Modal = ({
 							<CloseIcon />
 						</button>
 					</div>
-					{children}
+					{content}
 				</div>
 			)}
 		</dialog>

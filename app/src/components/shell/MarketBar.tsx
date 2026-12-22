@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react"
+import { memo, ViewTransition, type ReactNode } from "react"
 import { Stat } from "../ui/Stats"
 import { TokenIcon } from "../ui/Token"
 import styles from "./MarketBar.module.css"
@@ -11,7 +11,8 @@ export interface MarketStat {
 
 /**
  * Clean architectural market header strip (borderless with 1px bottom hairline).
- * Displays the market pair and 3-4 non-duplicated key figures.
+ * Displays the market pair and 3-4 non-duplicated key figures. The pair holds
+ * still while the page changes; the subtitle and figures move with the page.
  */
 export const MarketBar = memo(
 	({
@@ -25,13 +26,17 @@ export const MarketBar = memo(
 	}) => (
 		<section className={styles.bar} aria-label="Market">
 			<div className={styles.pair}>
-				<span className={styles.pairIcon}>
-					<TokenIcon token="tTBILL" size={40} />
-				</span>
+				<ViewTransition name="market-icon" share="still" default="none">
+					<span className={styles.pairIcon}>
+						<TokenIcon token="tTBILL" size={40} />
+					</span>
+				</ViewTransition>
 				<div>
-					<h1 className={styles.pairName}>
-						tTBILL <span className="dim">/ USDC</span>
-					</h1>
+					<ViewTransition name="market-title" share="still" default="none">
+						<h1 className={styles.pairName}>
+							tTBILL <span className="dim">/ USDC</span>
+						</h1>
+					</ViewTransition>
 					<div className={styles.subtitle}>{subtitle}</div>
 				</div>
 			</div>

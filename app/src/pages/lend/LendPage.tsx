@@ -1,6 +1,7 @@
 import { GetStarted } from "../../components/onboarding/GetStarted"
 import { MarketBar } from "../../components/shell/MarketBar"
 import { HeroStat, Money } from "../../components/ui/Stats"
+import { useReveal } from "../../hooks/useReveal"
 import {
 	formatBps,
 	formatToken,
@@ -76,6 +77,7 @@ const LendPage = () => {
 	const l = useLender()
 	const m = l.market
 	const connected = Boolean(l.address)
+	const revealChart = useReveal(Boolean(m))
 	return (
 		<>
 			<MarketBar stats={marketStats(l)} />
@@ -131,7 +133,7 @@ const LendPage = () => {
 								</span>
 							</span>
 						</div>
-						<div className={styles.chart}>
+						<div className={`${styles.chart} ${revealChart}`}>
 							{m ? (
 								<RateChart
 									model={m.rateModel}

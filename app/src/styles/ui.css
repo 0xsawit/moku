@@ -244,6 +244,20 @@
 	color: var(--bad);
 }
 
+.btn:active:not(:disabled) {
+	transform: scale(0.98);
+}
+
+.spinner {
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	border: 2px solid currentColor;
+	border-right-color: transparent;
+	animation: spin 800ms linear infinite;
+}
+
 .btn-sm {
 	min-height: 32px;
 	padding: 0 11px;
@@ -274,6 +288,7 @@
 /* ---------- segmented control ---------- */
 
 .segmented {
+	position: relative;
 	display: flex;
 	gap: 4px;
 	padding: 3px;
@@ -282,7 +297,27 @@
 	border: 1px solid var(--line);
 }
 
+/* The pill behind the selected tab, placed by useIndicator. */
+.segmented::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 3px;
+	bottom: 3px;
+	width: var(--w, 0);
+	border-radius: 8px;
+	background: rgba(var(--ov), 0.1);
+	transform: translateX(var(--x, 0));
+}
+
+.segmented[data-glide]::before {
+	transition:
+		transform var(--dur-base) var(--ease),
+		width var(--dur-base) var(--ease);
+}
+
 .segmented button {
+	position: relative;
 	flex: 1;
 	min-height: 34px;
 	border: 0;
@@ -291,9 +326,7 @@
 	font: 500 13px/18px var(--font);
 	background: transparent;
 	color: var(--tx2);
-	transition:
-		background-color 160ms var(--ease),
-		color 160ms var(--ease);
+	transition: color 160ms var(--ease);
 }
 
 .segmented button:hover {
@@ -301,7 +334,6 @@
 }
 
 .segmented button[aria-selected="true"] {
-	background: rgba(var(--ov), 0.1);
 	color: var(--tx);
 }
 

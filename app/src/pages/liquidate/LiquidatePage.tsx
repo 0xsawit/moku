@@ -6,6 +6,7 @@ import { AddressChip } from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNow } from "../../hooks/useNow"
+import { useReveal } from "../../hooks/useReveal"
 import { auctionPrice } from "../../lib/auction"
 import {
 	formatBps,
@@ -235,6 +236,7 @@ const Positions = memo(
 		onSelect: (address: string) => void
 	}) => {
 		const { run, busy } = useTx()
+		const revealRows = useReveal(!l.rowsLoading || l.rows.length > 0)
 		const start = (borrower: string) =>
 			run({
 				label: `Start auction for ${shortAddr(borrower)}`,
@@ -264,7 +266,7 @@ const Positions = memo(
 								<th className="cap r">Action</th>
 							</tr>
 						</thead>
-						<tbody>
+						<tbody className={revealRows}>
 							{l.rows.length === 0 && (
 								<tr>
 									<td colSpan={6} className="empty">

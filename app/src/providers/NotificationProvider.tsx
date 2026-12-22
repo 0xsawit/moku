@@ -103,28 +103,32 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
 				{notifications.map((n) => (
 					<div
 						key={n.id}
-						role={n.type === "error" ? "alert" : "status"}
-						className={`notification ${n.isVisible ? "slide-in" : "slide-out"} notification-${n.type}`}
+						className={`notification-slot ${n.isVisible ? "slide-in" : "slide-out"}`}
 					>
-						<span className="notification-message">{n.message}</span>
-						{n.link && (
-							<a
-								className="notification-link"
-								href={n.link.href}
-								target="_blank"
-								rel="noreferrer"
-							>
-								{n.link.label}
-							</a>
-						)}
-						<button
-							type="button"
-							className="notification-close"
-							aria-label="Dismiss"
-							onClick={() => dismiss(n.id)}
+						<div
+							role={n.type === "error" ? "alert" : "status"}
+							className={`notification notification-${n.type}`}
 						>
-							×
-						</button>
+							<span className="notification-message">{n.message}</span>
+							{n.link && (
+								<a
+									className="notification-link"
+									href={n.link.href}
+									target="_blank"
+									rel="noreferrer"
+								>
+									{n.link.label}
+								</a>
+							)}
+							<button
+								type="button"
+								className="notification-close"
+								aria-label="Dismiss"
+								onClick={() => dismiss(n.id)}
+							>
+								×
+							</button>
+						</div>
 					</div>
 				))}
 			</div>

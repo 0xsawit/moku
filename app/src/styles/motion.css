@@ -1,0 +1,155 @@
+/*
+ * Shared motion: durations, keyframes and page transitions.
+ *
+ * Page changes run as View Transitions (React's <ViewTransition>), so the class
+ * names below are view-transition classes, not element classes. App.tsx writes
+ * the direction of travel to <html data-nav>, and whether the old page was
+ * scrolled to data-nav-from.
+ */
+
+:root {
+	--dur-exit: 90ms;
+	--dur-fast: 160ms;
+	--dur-base: 260ms;
+	/* 1 slides towards the left, -1 towards the right, 0 only fades */
+	--nav-dir: 0;
+}
+
+:root[data-nav="forward"] {
+	--nav-dir: 1;
+}
+
+:root[data-nav="back"] {
+	--nav-dir: -1;
+}
+
+/* ---------- keyframes ---------- */
+
+@keyframes fade-in {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes fade-out {
+	to {
+		opacity: 0;
+	}
+}
+
+@keyframes page-in {
+	from {
+		opacity: 0;
+		transform: translateX(calc(var(--nav-dir) * 28px));
+	}
+}
+
+@keyframes page-out {
+	to {
+		opacity: 0;
+		transform: translateX(calc(var(--nav-dir) * -16px));
+	}
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(1turn);
+	}
+}
+
+/* Data that arrives after its placeholder, see useReveal. */
+.reveal {
+	animation: fade-in var(--dur-base) var(--ease);
+}
+
+/* ---------- page transitions ---------- */
+
+/* The page below stays clickable while a transition plays. */
+::view-transition {
+	pointer-events: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+	animation-duration: var(--dur-fast);
+}
+
+/* The old page is gone before the new one starts. Overlapping them shows two
+   texts on top of each other, which reads as a ghost of the previous page. */
+
+/* Between workspaces: the page slides the way the menu reads. */
+::view-transition-old(.page) {
+	animation: page-out var(--dur-exit) ease-out both;
+}
+
+::view-transition-new(.page) {
+	animation: page-in var(--dur-base) var(--ease) var(--dur-exit) both;
+}
+
+/* The market title is the same on every workspace, so it holds still. */
+::view-transition-group(.still),
+::view-transition-new(.still) {
+	animation: none;
+}
+
+::view-transition-old(.still) {
+	display: none;
+}
+
+/* From a scrolled page the title wasn't in this place: it comes in with the new
+   page, not on top of the old one. */
+:root[data-nav-from="scrolled"]::view-transition-new(.still) {
+	animation: fade-in var(--dur-base) var(--ease) var(--dur-exit) both;
+}
+
+/* Between the landing page and the app: the logo travels, the rest fades out
+   and in. */
+::view-transition-old(.screen),
+::view-transition-old(app-header) {
+	animation: fade-out var(--dur-exit) ease-out both;
+}
+
+::view-transition-new(.screen),
+::view-transition-new(app-header) {
+	animation: fade-in var(--dur-base) var(--ease) var(--dur-exit) both;
+}
+
+::view-transition-group(app-header),
+::view-transition-group(moku-logo) {
+	animation-duration: var(--dur-base);
+	animation-timing-function: var(--ease);
+}
+
+/* The same logo on both sides: move one, don't blend two. */
+::view-transition-old(moku-logo) {
+	display: none;
+}
+
+::view-transition-new(moku-logo) {
+	animation: none;
+}
+
+/* Within the app the header doesn't change: show it live, so the gold line
+   glides. */
+:root:not([data-nav="screen"])::view-transition-old(app-header) {
+	display: none;
+}
+
+:root:not([data-nav="screen"])::view-transition-new(app-header) {
+	animation: none;
+}
+
+/* The first load has nothing to move from. */
+:root:not([data-nav])::view-transition-group(*),
+:root:not([data-nav])::view-transition-old(*),
+:root:not([data-nav])::view-transition-new(*) {
+	animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-group(*),
+	::view-transition-old(*),
+	::view-transition-new(*) {
+		animation: none !important;
+	}
+}

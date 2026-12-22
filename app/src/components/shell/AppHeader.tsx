@@ -1,21 +1,14 @@
 import { profileModal } from "@stellar-scaffold/app-lib/wallet"
-import { Link, NavLink } from "react-router-dom"
+import { Link, NavLink, useLocation } from "react-router-dom"
 import { TTBILL } from "../../config/deployment"
 import { useWalletAssets } from "../../data/account"
+import { useIndicator } from "../../hooks/useIndicator"
 import { useWallet } from "../../hooks/useWallet"
 import { shortAddr } from "../../lib/format"
-import { preloadRoute } from "../../routes"
+import { preloadRoute, WORKSPACES } from "../../routes"
 import { MokuLogo } from "../brand/MokuLogo"
 import { ChevronDownIcon } from "../icons"
 import styles from "./AppHeader.module.css"
-
-export const WORKSPACES = [
-	{ to: "/borrow", label: "Borrow" },
-	{ to: "/lend", label: "Lend" },
-	{ to: "/issuer", label: "Issuer" },
-	{ to: "/liquidate", label: "Liquidate" },
-	{ to: "/oracle", label: "Oracle" },
-] as const
 
 /** Whether the issuer allowlisted this wallet (authorized its trustline). */
 const AccessBadge = ({ address }: { address: string }) => {
@@ -130,38 +123,42 @@ const WalletControl = () => {
 	)
 }
 
-export const AppHeader = () => (
-	<header className={styles.header}>
-		<div className={styles.inner}>
-			<Link
-				to="/"
-				className={styles.logo}
-				aria-label="Moku home"
-				onMouseEnter={() => preloadRoute("/")}
-				onFocus={() => preloadRoute("/")}
-			>
-				<MokuLogo width={96} />
-			</Link>
+export const AppHeader = () => {
+	const { pathname } = useLocation()
+	const nav = useIndicator<HTMLElement>(pathname, "[aria-current=page]")
+	return (
+		<header className={styles.header}>
+			<div className={styles.inner}>
+				<Link
+					to="/"
+					className={styles.logo}
+					aria-label="Moku home"
+					onMouseEnter={() => preloadRoute("/")}
+					onFocus={() => preloadRoute("/")}
+				>
+					<MokuLogo width={96} />
+				</Link>
 
-			<nav aria-label="Workspaces" className={styles.nav}>
-				{WORKSPACES.map(({ to, label }) => (
-					<NavLink
-						key={to}
-						to={to}
-						onMouseEnter={() => preloadRoute(to)}
-						onFocus={() => preloadRoute(to)}
-						className={({ isActive }) =>
-							`${styles.tab} ${isActive ? styles.active : ""}`
-						}
-					>
-						{label}
-					</NavLink>
-				))}
-			</nav>
+				<nav ref={nav} aria-label="Workspaces" className={styles.nav}>
+					{WORKSPACES.map(({ to, label }) => (
+						<NavLink
+							key={to}
+							to={to}
+							onMouseEnter={() => preloadRoute(to)}
+							onFocus={() => preloadRoute(to)}
+							className={({ isActive }) =>
+								`${styles.tab} ${isActive ? styles.active : ""}`
+							}
+						>
+							{label}
+						</NavLink>
+					))}
+				</nav>
 
-			<div className={styles.right}>
-				<WalletControl />
+				<div className={styles.right}>
+					<WalletControl />
+				</div>
 			</div>
-		</div>
-	</header>
-)
+		</header>
+	)
+}

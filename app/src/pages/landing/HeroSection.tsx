@@ -14,7 +14,14 @@ const NAV_LINKS = [
 	{ label: "Issuers", to: "/issuer" },
 ] as const
 
+/** The entrance plays once per visit, not on every return to this page. */
+let entered = false
+
 export const HeroSection = () => {
+	const [enter] = useState(!entered)
+	useEffect(() => {
+		entered = true
+	}, [])
 	const [menuOpen, setMenuOpen] = useState(false)
 	const [scrolled, setScrolled] = useState(false)
 
@@ -112,7 +119,10 @@ export const HeroSection = () => {
 				)}
 			</header>
 
-			<section className={styles.heroStage} aria-label="Moku protocol overview">
+			<section
+				className={`${styles.heroStage} ${enter ? styles.heroEnter : ""}`}
+				aria-label="Moku protocol overview"
+			>
 				<div className={styles.heroGridBackdrop} aria-hidden="true" />
 				<OrbitalVaultCanvas />
 				<div className={styles.heroVignette} aria-hidden="true" />

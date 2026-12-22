@@ -15,6 +15,7 @@ import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useNotification } from "../../hooks/useNotification"
 import { useNow } from "../../hooks/useNow"
+import { useReveal } from "../../hooks/useReveal"
 import {
 	formatDuration,
 	formatHealth,
@@ -130,6 +131,7 @@ const Holders = ({
 	const { run, track, busy } = useTx()
 	const { addNotification } = useNotification()
 	const [adding, setAdding] = useState(false)
+	const revealRows = useReveal(!d.rowsLoading || d.rows.length > 0)
 	const inMoku = d.rows.filter((r) => r.position).length
 
 	const authorize = (trustor: string) =>
@@ -191,7 +193,7 @@ const Holders = ({
 							<th className="cap r">Actions</th>
 						</tr>
 					</thead>
-					<tbody>
+					<tbody className={revealRows}>
 						{d.rows.length === 0 && (
 							<tr>
 								<td colSpan={6} className="empty">

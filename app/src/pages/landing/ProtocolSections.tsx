@@ -8,6 +8,7 @@ import {
 	type MarketData,
 	type OracleData,
 } from "../../data/protocol"
+import { useIndicator } from "../../hooks/useIndicator"
 import { formatBps, formatTokenWhole } from "../../lib/format"
 import { EXPLORER_URL } from "../../lib/stellar"
 import { preloadRoute } from "../../routes"
@@ -18,6 +19,7 @@ import {
 	SettlementWaterfallSchematic,
 } from "./FeatureSchematics"
 import styles from "./Landing.module.css"
+import { Reveal } from "./Reveal"
 
 const REPO = "https://github.com/0xsawit/moku"
 
@@ -75,6 +77,7 @@ export const ProtocolSections = ({
 }: ProtocolSectionsProps) => {
 	const [activeTab, setActiveTab] = useState<CodeTabId>("demo")
 	const [copied, setCopied] = useState(false)
+	const tabs = useIndicator<HTMLDivElement>(activeTab, "[aria-selected=true]")
 
 	const maxLtv = issuer ? formatBps(issuer.params.max_ltv_bps, 0) : "70%"
 	const liqThreshold = issuer
@@ -108,7 +111,8 @@ export const ProtocolSections = ({
 	return (
 		<>
 			{/* The problem Moku solves */}
-			<section
+			<Reveal
+				as="section"
 				className={styles.problemSection}
 				aria-labelledby="problem-heading"
 			>
@@ -127,14 +131,14 @@ export const ProtocolSections = ({
 						Stellar figures from RedStone, October 2026
 					</p>
 				</div>
-			</section>
+			</Reveal>
 
 			{/* Section 1: Three Alternating 50/50 Glassmorphic Feature Showcases */}
 			<section
 				className={styles.featuresSection}
 				aria-label="Core protocol capabilities"
 			>
-				<div className={styles.featureRow}>
+				<Reveal className={styles.featureRow}>
 					<div className={styles.featureVisualCol}>
 						<IssuerComplianceSchematic />
 					</div>
@@ -155,9 +159,9 @@ export const ProtocolSections = ({
 							<ArrowRightIcon size={15} />
 						</Link>
 					</div>
-				</div>
+				</Reveal>
 
-				<div className={`${styles.featureRow} ${styles.featureRowReverse}`}>
+				<Reveal className={`${styles.featureRow} ${styles.featureRowReverse}`}>
 					<div className={styles.featureCopyCol}>
 						<h2 className={styles.sectionHeading}>
 							Get USDC without selling your fund
@@ -180,9 +184,9 @@ export const ProtocolSections = ({
 					<div className={styles.featureVisualCol}>
 						<CollateralVaultSchematic />
 					</div>
-				</div>
+				</Reveal>
 
-				<div className={styles.featureRow}>
+				<Reveal className={styles.featureRow}>
 					<div className={styles.featureVisualCol}>
 						<SettlementWaterfallSchematic />
 					</div>
@@ -207,12 +211,12 @@ export const ProtocolSections = ({
 							<ArrowRightIcon size={15} />
 						</Link>
 					</div>
-				</div>
+				</Reveal>
 			</section>
 
 			{/* Section 2: Protocol Architecture Stack (Connected Frosted Glass Tree) */}
 			<section className={styles.archSection} aria-labelledby="arch-heading">
-				<div className={styles.centeredHeader}>
+				<Reveal className={styles.centeredHeader}>
 					<h2 id="arch-heading" className={styles.sectionHeading}>
 						Four contracts, one market
 					</h2>
@@ -220,9 +224,9 @@ export const ProtocolSections = ({
 						The market holds collateral and loans. The other three handle issuer
 						rules, prices, and collateral that nobody bids on.
 					</p>
-				</div>
+				</Reveal>
 
-				<div className={styles.archTree}>
+				<Reveal className={styles.archTree}>
 					<Link
 						to="/borrow"
 						className={`${styles.archCard} ${styles.archCardRoot}`}
@@ -310,12 +314,12 @@ export const ProtocolSections = ({
 							</div>
 						</Link>
 					</div>
-				</div>
+				</Reveal>
 			</section>
 
 			{/* Section 3: Open by Default & Testnet Verification */}
 			<section className={styles.devSection} aria-labelledby="dev-heading">
-				<div className={styles.centeredHeader}>
+				<Reveal className={styles.centeredHeader}>
 					<h2 id="dev-heading" className={styles.sectionHeading}>
 						Run it yourself on testnet
 					</h2>
@@ -323,11 +327,12 @@ export const ProtocolSections = ({
 						One command runs a liquidation, a redemption, and a clawback on
 						Stellar testnet, and prints every transaction hash.
 					</p>
-				</div>
+				</Reveal>
 
-				<div className={styles.codeShell}>
+				<Reveal className={styles.codeShell}>
 					<div className={styles.codeToolbar}>
 						<div
+							ref={tabs}
 							role="tablist"
 							aria-label="Protocol verification views"
 							className={styles.tabList}
@@ -379,7 +384,7 @@ export const ProtocolSections = ({
 
 					<div role="tabpanel" className={styles.codePanel}>
 						{activeTab === "contracts" ? (
-							<ul className={styles.contractList}>
+							<ul className={`${styles.contractList} ${styles.codeView}`}>
 								{DEPLOYED_CONTRACTS.map((item) => (
 									<li key={item.label} className={styles.contractRow}>
 										<span className={styles.contractName}>{item.label}</span>
@@ -396,16 +401,19 @@ export const ProtocolSections = ({
 								))}
 							</ul>
 						) : (
-							<pre className={styles.codePre}>
+							<pre
+								key={activeTab}
+								className={`${styles.codePre} ${styles.codeView}`}
+							>
 								<code>
 									{activeTab === "demo" ? DEMO_SNIPPET : RECONCILE_SNIPPET}
 								</code>
 							</pre>
 						)}
 					</div>
-				</div>
+				</Reveal>
 
-				<div className={styles.pillarsGrid}>
+				<Reveal className={styles.pillarsGrid}>
 					<div className={styles.pillarCol}>
 						<h3 className={styles.pillarTitle}>Real Stellar asset controls</h3>
 						<p className={styles.pillarText}>
@@ -456,7 +464,7 @@ export const ProtocolSections = ({
 							<ArrowRightIcon size={14} />
 						</Link>
 					</div>
-				</div>
+				</Reveal>
 			</section>
 
 			{/* Section 4: Minimal Institutional Footer */}
