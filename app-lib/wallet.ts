@@ -88,6 +88,35 @@ export const getWalletNetwork = async (): Promise<{
 	}
 }
 
+/** Longest wait for a wallet to answer. Varial's own limit is 2 s. */
+const ANSWER_TIMEOUT = 2500
+
+/**
+ * Whether the connected wallet answers this page. The kit restores the last
+ * address from localStorage without asking the wallet, so having an address
+ * doesn't mean there is a wallet to sign with. A browser extension that is
+ * updated stops answering the tabs that are already open until they reload, and
+ * browsers like to update extensions right after they start.
+ */
+export const walletAnswers = async (): Promise<boolean> => {
+	ensureWalletKit()
+	let timer: ReturnType<typeof setTimeout> | undefined
+	try {
+		return Boolean(
+			await Promise.race([
+				StellarWalletsKit.selectedModule.isAvailable(),
+				new Promise<false>((resolve) => {
+					timer = setTimeout(() => resolve(false), ANSWER_TIMEOUT)
+				}),
+			]),
+		)
+	} catch {
+		return false
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
 export interface ConnectedWallet {
 	id: string
 	/** The wallet's product name, e.g. "Varial" */
@@ -111,25 +140,19 @@ const connectedWallet = (): ConnectedWallet | undefined => {
 }
 
 /**
- * Watch the network the wallet itself reports. Extensions emit no event when
- * the user switches networks, so this polls `getNetwork` — the only available
- * signal — and asks again as soon as the user comes back to the page, which is
- * when they just changed something in the wallet. The callback fires
- * immediately with the current passphrase (`undefined` when the wallet can't
- * report one) and again whenever the network or the picked wallet changes.
+ * Watch what the wallet itself reports: its network, and whether it answers at
+ * all. Extensions emit no event when the user switches networks, so this polls
+ * `getNetwork` — the only available signal — and asks again as soon as the user
+ * comes back to the page, which is when they just changed something in the
+ * wallet. The callback fires after every poll, changed or not; the passphrase
+ * is `undefined` when the wallet can't report one.
  *
  * Returns a cleanup function that stops polling. Only used in `onWalletChange`
  */
-const onWalletNetworkChange = (
-	cb: (
-		networkPassphrase: string | undefined,
-		wallet: ConnectedWallet | undefined,
-	) => void,
+const pollWallet = (
+	cb: (state: Omit<WalletState, "address">) => void,
 	pollInterval = 3000,
 ): (() => void) => {
-	let last: string | undefined
-	let lastWallet: string | undefined
-	let first = true
 	let timeoutId: ReturnType<typeof setTimeout> | null = null
 	let polling = false
 	let stopped = false
@@ -138,16 +161,13 @@ const onWalletNetworkChange = (
 		if (polling) return
 		polling = true
 		if (timeoutId != null) clearTimeout(timeoutId)
-		const { networkPassphrase } = await getWalletNetwork()
+		const [{ networkPassphrase }, responding] = await Promise.all([
+			getWalletNetwork(),
+			walletAnswers(),
+		])
 		polling = false
 		if (stopped) return
-		const wallet = connectedWallet()
-		if (first || networkPassphrase !== last || wallet?.id !== lastWallet) {
-			first = false
-			last = networkPassphrase
-			lastWallet = wallet?.id
-			cb(networkPassphrase, wallet)
-		}
+		cb({ networkPassphrase, wallet: connectedWallet(), responding })
 		timeoutId = setTimeout(() => void poll(), pollInterval)
 	}
 	const pollNow = () => {
@@ -169,19 +189,22 @@ export interface WalletState {
 	address: string | undefined
 	networkPassphrase: string | undefined
 	wallet: ConnectedWallet | undefined
+	/** The wallet answers this page, see `walletAnswers`. True without a wallet. */
+	responding: boolean
 }
 
-const DISCONNECTED: WalletState = {
+export const DISCONNECTED: WalletState = {
 	address: undefined,
 	networkPassphrase: undefined,
 	wallet: undefined,
+	responding: true,
 }
 
 /**
- * Subscribe to full wallet state: connected address and network. Fires
- * immediately with the current state on subscribe (covering reload restore)
- * and on every subsequent change: connect, disconnect, or the wallet
- * switching networks (detected via polling, see `onWalletNetworkChange`).
+ * Subscribe to full wallet state: connected address, network, and whether the
+ * wallet answers. Fires immediately with the current state on subscribe
+ * (covering reload restore), on connect and disconnect, and after every poll of
+ * a connected wallet (see `pollWallet`), so compare it with what you have.
  *
  * Returns an framework-agnostic unsubscribe function.
  */
@@ -201,9 +224,7 @@ export const onWalletChange = (
 			// logic below if we have an address.
 			const { address } = event.payload
 			if (address) {
-				stopPoll = onWalletNetworkChange((networkPassphrase, wallet) =>
-					cb({ address, networkPassphrase, wallet }),
-				)
+				stopPoll = pollWallet((state) => cb({ address, ...state }))
 			} else {
 				cb(DISCONNECTED)
 			}

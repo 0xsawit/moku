@@ -4,9 +4,11 @@ import { errorMessage, networkStatus } from "@stellar-scaffold/app-lib/format"
 import {
 	type ConnectedWallet,
 	connectWallet,
+	DISCONNECTED,
 	disconnectWallet,
 	onWalletChange,
 	signTransaction,
+	walletAnswers,
 	type WalletState,
 } from "@stellar-scaffold/app-lib/wallet"
 import {
@@ -20,8 +22,14 @@ import {
 import { useNotification } from "../hooks/useNotification"
 import { describeError } from "../lib/errors"
 
-/** What the network dialog is for: just the wallet, or an action that waits. */
-export type NetworkPrompt = "wallet" | "action"
+/** What a wallet dialog is for: just the wallet, or an action that waits. */
+export type WalletPrompt = "wallet" | "action"
+
+/**
+ * Why the connected wallet can't sign for the app right now: it doesn't answer
+ * this page, or it is on another network.
+ */
+export type WalletProblem = "silent" | "network"
 
 export interface WalletContextType {
 	/** The connected wallet, or the watched account in watch mode */
@@ -33,10 +41,10 @@ export interface WalletContextType {
 	wallet?: ConnectedWallet
 	/** The app's network next to the one the wallet reports */
 	network: ReturnType<typeof networkStatus>
-	/** The connected wallet can't sign for the app's network as it is now */
-	wrongNetwork: boolean
-	/** Set while the user should be told about the wrong network */
-	networkPrompt?: NetworkPrompt
+	/** Set while the connected wallet can't sign */
+	problem?: WalletProblem
+	/** Set while the user should be told about the problem */
+	walletPrompt?: WalletPrompt
 	/** The kit's wallet list is open */
 	choosing: boolean
 	/** Opens the wallet list, then checks the network of the picked wallet. */
@@ -44,33 +52,27 @@ export interface WalletContextType {
 	/** Drops the connected wallet and opens the wallet list. */
 	switchWallet: () => Promise<void>
 	/**
-	 * Resolves true once the wallet is on the app's network, asking the user to
-	 * switch if it isn't, or false if they give up. Call it before signing.
+	 * Resolves true once the wallet answers and is on the app's network, telling
+	 * the user what to do if it isn't, or false if they give up. Call it before
+	 * signing.
 	 */
-	ensureNetwork: () => Promise<boolean>
-	/** Explains how to fix the wrong network. */
-	showNetworkPrompt: () => void
-	dismissNetworkPrompt: () => void
+	ensureWallet: () => Promise<boolean>
+	/** Explains how to fix the problem. */
+	showWalletPrompt: () => void
+	dismissWalletPrompt: () => void
 	signTransaction: typeof signTransaction
-}
-
-const NOBODY: WalletState = {
-	address: undefined,
-	networkPassphrase: undefined,
-	wallet: undefined,
 }
 
 export const WalletContext = createContext<WalletContextType>({
 	isPending: true,
 	watching: false,
 	network: networkStatus(undefined, undefined),
-	wrongNetwork: false,
 	choosing: false,
 	connect: () => Promise.resolve(),
 	switchWallet: () => Promise.resolve(),
-	ensureNetwork: () => Promise.resolve(true),
-	showNetworkPrompt: () => undefined,
-	dismissNetworkPrompt: () => undefined,
+	ensureWallet: () => Promise.resolve(true),
+	showWalletPrompt: () => undefined,
+	dismissWalletPrompt: () => undefined,
 	signTransaction,
 })
 
@@ -85,6 +87,14 @@ const isWrongNetwork = (state: WalletState): boolean => {
 	)
 }
 
+const problemOf = (state: WalletState): WalletProblem | undefined => {
+	if (state.address && !state.responding) return "silent"
+	return isWrongNetwork(state) ? "network" : undefined
+}
+
+const isSameWallet = (a: WalletState, b: WalletState): boolean =>
+	a.address === b.address && a.wallet?.id === b.wallet?.id
+
 /**
  * `?watch=G…` opens the app as that account, read-only, so anyone can look
  * at a demo position without a wallet. A connected wallet always wins.
@@ -95,16 +105,16 @@ const watchedAddress = (): string | undefined => {
 }
 
 export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
-	const [state, setState] = useState(NOBODY)
+	const [state, setState] = useState(DISCONNECTED)
 	const [isPending, setIsPending] = useState(true)
-	const [networkPrompt, setNetworkPrompt] = useState<NetworkPrompt>()
+	const [walletPrompt, setWalletPrompt] = useState<WalletPrompt>()
 	const [choosing, setChoosing] = useState(false)
 	const [watch] = useState(watchedAddress)
 	const { addNotification } = useNotification()
 
 	/** The latest wallet state, for callbacks that outlive a render */
-	const latest = useRef(NOBODY)
-	/** Actions waiting for the wallet to reach the right network */
+	const latest = useRef(DISCONNECTED)
+	/** Actions waiting for the wallet to be able to sign */
 	const waiting = useRef<((ready: boolean) => void)[]>([])
 
 	const settle = useCallback((ready: boolean) => {
@@ -113,26 +123,32 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 		for (const resolve of resolvers) resolve(ready)
 	}, [])
 
-	// Subscribe to wallet state. Gets values immediately and on every subsequent
-	// change: connect, disconnect, and the wallet switching networks.
-	useEffect(() => {
-		return onWalletChange((next) => {
+	const receive = useCallback(
+		(reported: WalletState) => {
 			const previous = latest.current
-			const sameWallet =
-				next.address === previous.address &&
-				next.wallet?.id === previous.wallet?.id
+			const sameWallet = isSameWallet(reported, previous)
 			const wasWrong = isWrongNetwork(previous)
-			// The wallet didn't answer this time (locked, or the extension is
-			// restarting): that doesn't mean it switched, so keep what we know.
-			if (sameWallet && wasWrong && !next.networkPassphrase) return
+			// The wallet didn't tell its network this time (locked, or it doesn't
+			// answer at all): that doesn't mean it switched, so keep what we know.
+			const next =
+				sameWallet && wasWrong && !reported.networkPassphrase
+					? { ...reported, networkPassphrase: previous.networkPassphrase }
+					: reported
+
+			setIsPending(false)
+			if (
+				sameWallet &&
+				next.networkPassphrase === previous.networkPassphrase &&
+				next.responding === previous.responding
+			)
+				return
 
 			latest.current = next
 			setState(next)
-			setIsPending(false)
 			// a waiting action was prepared for the previous account
 			if (!sameWallet) settle(false)
-			if (!next.address || isWrongNetwork(next)) return
-			setNetworkPrompt(undefined)
+			if (!next.address || problemOf(next)) return
+			setWalletPrompt(undefined)
 			settle(true)
 			if (sameWallet && wasWrong) {
 				const { appNetwork } = networkStatus(
@@ -144,17 +160,23 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 					"success",
 				)
 			}
-		})
-	}, [addNotification, settle])
+		},
+		[addNotification, settle],
+	)
+
+	// Subscribe to wallet state. Gets values immediately and on every subsequent
+	// change: connect, disconnect, the wallet switching networks, and the wallet
+	// going silent or answering again.
+	useEffect(() => onWalletChange(receive), [receive])
 
 	const connect = useCallback(async () => {
 		// Set first: the wallet's network can arrive before the list closes.
-		setNetworkPrompt("wallet")
+		setWalletPrompt("wallet")
 		setChoosing(true)
 		try {
 			await connectWallet()
 		} catch (err) {
-			setNetworkPrompt(undefined)
+			setWalletPrompt(undefined)
 			if (errorMessage(err) !== LIST_CLOSED)
 				addNotification(describeError(err), "warning")
 		} finally {
@@ -162,24 +184,31 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 		}
 	}, [addNotification])
 
-	const showNetworkPrompt = useCallback(() => setNetworkPrompt("wallet"), [])
+	const showWalletPrompt = useCallback(() => setWalletPrompt("wallet"), [])
 
-	const dismissNetworkPrompt = useCallback(() => {
-		setNetworkPrompt(undefined)
+	const dismissWalletPrompt = useCallback(() => {
+		setWalletPrompt(undefined)
 		settle(false)
 	}, [settle])
 
 	const switchWallet = useCallback(async () => {
-		dismissNetworkPrompt()
+		dismissWalletPrompt()
 		await disconnectWallet()
 		await connect()
-	}, [dismissNetworkPrompt, connect])
+	}, [dismissWalletPrompt, connect])
 
-	const ensureNetwork = useCallback((): Promise<boolean> => {
-		if (!isWrongNetwork(latest.current)) return Promise.resolve(true)
-		setNetworkPrompt("action")
+	const ensureWallet = useCallback(async (): Promise<boolean> => {
+		const asked = latest.current
+		// Ask now: the last poll is seconds old, or minutes in a background tab.
+		if (asked.address && asked.responding) {
+			const responding = await walletAnswers()
+			if (!isSameWallet(asked, latest.current)) return false
+			receive({ ...latest.current, responding })
+		}
+		if (!problemOf(latest.current)) return true
+		setWalletPrompt("action")
 		return new Promise((resolve) => waiting.current.push(resolve))
-	}, [])
+	}, [receive])
 
 	const contextValue = useMemo(
 		() => ({
@@ -188,27 +217,27 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 			isPending,
 			wallet: state.wallet,
 			network: networkStatus(state.address, state.networkPassphrase),
-			wrongNetwork: isWrongNetwork(state),
-			networkPrompt,
+			problem: problemOf(state),
+			walletPrompt,
 			choosing,
 			connect,
 			switchWallet,
-			ensureNetwork,
-			showNetworkPrompt,
-			dismissNetworkPrompt,
+			ensureWallet,
+			showWalletPrompt,
+			dismissWalletPrompt,
 			signTransaction,
 		}),
 		[
 			state,
 			watch,
 			isPending,
-			networkPrompt,
+			walletPrompt,
 			choosing,
 			connect,
 			switchWallet,
-			ensureNetwork,
-			showNetworkPrompt,
-			dismissNetworkPrompt,
+			ensureWallet,
+			showWalletPrompt,
+			dismissWalletPrompt,
 		],
 	)
 
