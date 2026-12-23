@@ -22,19 +22,19 @@ export const NetworkDialog = () => {
 	const {
 		wallet,
 		network,
-		wrongNetwork,
-		networkPrompt,
+		problem,
+		walletPrompt,
 		switchWallet,
-		dismissNetworkPrompt,
+		dismissWalletPrompt,
 	} = useWallet()
-	const open = wrongNetwork && networkPrompt !== undefined
+	const open = problem === "network" && walletPrompt !== undefined
 	const name = wallet?.name ?? "your wallet"
 	const { appNetwork, walletNetwork } = network
 
 	// The dialog also reports a close when it closes by itself; only a close
 	// while it should be open is the user's.
 	const dismiss = () => {
-		if (open) dismissNetworkPrompt()
+		if (open) dismissWalletPrompt()
 	}
 
 	const other = (primary: boolean) => (
@@ -99,7 +99,7 @@ export const NetworkDialog = () => {
 			</ol>
 			<p className={`small ${styles.waiting}`} role="status">
 				<span aria-hidden="true" className={styles.pulse} />
-				{networkPrompt === "action"
+				{walletPrompt === "action"
 					? `Waiting for ${name}. Your action continues once it's on ${appNetwork}.`
 					: `Waiting for ${name} to switch…`}
 			</p>

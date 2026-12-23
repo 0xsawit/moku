@@ -49,7 +49,7 @@ export const BidActions = ({
 	const [input, setInput] = useState("")
 	const [confirming, setConfirming] = useState(false)
 	const { run, busy } = useTx()
-	const { connect, ensureNetwork } = useWallet()
+	const { connect, ensureWallet } = useWallet()
 
 	const p = row?.position
 	const a = p?.auction
@@ -146,9 +146,9 @@ export const BidActions = ({
 		}
 	}
 
-	/** Opens the confirmation once the wallet can sign for this network. */
+	/** Opens the confirmation once the wallet can sign. */
 	const review = async () => {
-		if (await ensureNetwork()) setConfirming(true)
+		if (await ensureWallet()) setConfirming(true)
 	}
 
 	const label = !canSign

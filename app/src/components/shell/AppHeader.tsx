@@ -62,9 +62,9 @@ const WalletControl = () => {
 		watching,
 		wallet,
 		network,
-		wrongNetwork,
+		problem,
 		connect,
-		showNetworkPrompt,
+		showWalletPrompt,
 	} = useWallet()
 	const connectButton = (
 		<button
@@ -93,11 +93,20 @@ const WalletControl = () => {
 	}
 	return (
 		<>
-			{wrongNetwork ? (
+			{problem === "silent" ? (
 				<button
 					type="button"
-					className={`badge dot b-bad ${styles.networkBadge}`}
-					onClick={showNetworkPrompt}
+					className={`badge dot b-warn ${styles.problemBadge}`}
+					onClick={showWalletPrompt}
+					title={`${wallet?.name ?? "Your wallet"} doesn't answer this page, so it can't sign.`}
+				>
+					Wallet not responding
+				</button>
+			) : problem === "network" ? (
+				<button
+					type="button"
+					className={`badge dot b-bad ${styles.problemBadge}`}
+					onClick={showWalletPrompt}
 					title={
 						wallet?.mainnetOnly
 							? `${wallet.name} doesn't support ${network.appNetwork}.`

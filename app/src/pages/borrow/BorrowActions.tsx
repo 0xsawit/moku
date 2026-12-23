@@ -264,7 +264,7 @@ export const BorrowActions = ({
 	const [input, setInput] = useState("")
 	const [confirming, setConfirming] = useState(false)
 	const { run, busy } = useTx()
-	const { connect, ensureNetwork } = useWallet()
+	const { connect, ensureWallet } = useWallet()
 
 	const unit = UNIT[tab]
 	const amount = parseAmount(input)
@@ -337,9 +337,9 @@ export const BorrowActions = ({
 		}
 	}
 
-	/** Opens the confirmation once the wallet can sign for this network. */
+	/** Opens the confirmation once the wallet can sign. */
 	const review = async () => {
-		if (await ensureNetwork()) setConfirming(true)
+		if (await ensureWallet()) setConfirming(true)
 	}
 
 	const canSign = Boolean(b.address) && !b.watching
