@@ -390,9 +390,21 @@
 	align-items: center;
 }
 
-.tokenLineText {
+.tokenLineNotes {
 	display: flex;
-	flex-direction: column;
+	flex-wrap: wrap;
+	gap: 0 12px;
+	justify-content: flex-end;
+	margin-left: auto;
+	color: var(--tx3);
+}
+
+.tokenLineNotes > span {
+	white-space: nowrap;
+}
+
+.tokenLineNotes :global(.mono) {
+	color: var(--tx2);
 }
 
 .tokenLineName {
