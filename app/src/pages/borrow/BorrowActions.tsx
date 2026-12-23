@@ -7,7 +7,11 @@ import { Modal } from "../../components/ui/Modal"
 import { Segmented } from "../../components/ui/Segmented"
 import { Spinner } from "../../components/ui/Spinner"
 import { KeyValues, type KeyValue } from "../../components/ui/Stats"
-import { TokenLine, type TokenSymbol } from "../../components/ui/Token"
+import {
+	TokenLine,
+	type TokenNote,
+	type TokenSymbol,
+} from "../../components/ui/Token"
 import { keys } from "../../data/protocol"
 import { useTx } from "../../data/useTx"
 import { useWallet } from "../../hooks/useWallet"
@@ -56,7 +60,7 @@ interface Plan {
 	/** What the MAX button fills in */
 	max: bigint
 	/** The line under the token name */
-	note: string
+	note: TokenNote
 	/** Why the action can't go ahead, or undefined */
 	problem?: string
 	/** Position after the action */
@@ -98,7 +102,7 @@ const planFor = (
 		case "Deposit": {
 			return {
 				max: tbillBalance,
-				note: `Wallet ${formatToken(tbillBalance)}`,
+				note: { label: "Balance", value: formatToken(tbillBalance) },
 				collateral: collateral + a,
 				debt,
 				problem:
@@ -121,7 +125,7 @@ const planFor = (
 			)
 			return {
 				max: max > 0n ? max : 0n,
-				note: `Available ${formatToken(limitLeft)}`,
+				note: { label: "Available", value: formatToken(limitLeft) },
 				collateral,
 				debt: debt + a,
 				problem:
@@ -141,7 +145,7 @@ const planFor = (
 			const max = minBig(usdcBalance, withMargin(debt))
 			return {
 				max: debt > 0n ? max : 0n,
-				note: `Debt ${formatToken(debt)}`,
+				note: { label: "Debt", value: formatToken(debt) },
 				collateral,
 				debt: a >= debt ? 0n : debt - a,
 				problem:
@@ -162,7 +166,7 @@ const planFor = (
 				b.inputs && viewPosition({ ...b.inputs, collateral: remaining, debt })
 			return {
 				max: free,
-				note: `Free ${formatToken(free)}`,
+				note: { label: "Free", value: formatToken(free) },
 				collateral: remaining,
 				debt,
 				problem:
@@ -361,7 +365,7 @@ export const BorrowActions = ({
 				value={tab}
 				onChange={switchTab}
 			/>
-			<TokenLine token={unit} note={b.address ? plan.note : undefined} />
+			<TokenLine token={unit} notes={b.address ? [plan.note] : undefined} />
 			<AmountInput
 				value={input}
 				onChange={setInput}

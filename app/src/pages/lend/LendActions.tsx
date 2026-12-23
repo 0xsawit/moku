@@ -34,8 +34,8 @@ export const LendActions = ({ l }: { l: Lender }) => {
 	const max = tab === "Supply" ? wallet : minBig(l.value, pool)
 	const note =
 		tab === "Supply"
-			? `Wallet ${formatToken(wallet)}`
-			: `Supplied ${formatToken(l.value)}`
+			? { label: "Balance", value: formatToken(wallet) }
+			: { label: "Supplied", value: formatToken(l.value) }
 
 	/** mkUSDC to burn for `amount` tUSDC, rounded up, capped at the balance */
 	const sharesFor = (a: bigint) => {
@@ -151,7 +151,7 @@ export const LendActions = ({ l }: { l: Lender }) => {
 					setAll(false)
 				}}
 			/>
-			<TokenLine token="USDC" note={l.address ? note : undefined} />
+			<TokenLine token="USDC" notes={l.address ? [note] : undefined} />
 			<AmountInput
 				value={input}
 				onChange={(v) => {

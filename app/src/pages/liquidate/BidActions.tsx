@@ -176,11 +176,12 @@ export const BidActions = ({
 			)}
 			<TokenLine
 				token="USDC"
-				note={
-					l.address
-						? `Max ${formatToken(max)} · wallet ${formatToken(wallet, 0)}`
-						: `Max ${formatToken(max)}`
-				}
+				notes={[
+					{ label: "Max", value: formatToken(max) },
+					...(l.address
+						? [{ label: "Wallet", value: formatToken(wallet, 0) }]
+						: []),
+				]}
 			/>
 			<AmountInput
 				label="Repay amount"

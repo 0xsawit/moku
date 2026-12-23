@@ -58,19 +58,27 @@ export const AddressChip = ({
 	)
 }
 
-/** Token icon with its name and a one-line note ("Wallet 2,500.00"). */
+export type TokenNote = { label: string; value: string }
+
+/** Token icon and name, with amounts on the right ("Balance 2,500.00"). */
 export const TokenLine = ({
 	token,
-	note,
+	notes = [],
 }: {
 	token: TokenSymbol
-	note?: React.ReactNode
+	notes?: TokenNote[]
 }) => (
 	<div className={styles.tokenLine}>
 		<TokenIcon token={token} />
-		<div className={styles.tokenLineText}>
-			<span className={styles.tokenLineName}>{token}</span>
-			{note && <span className="mono small gold">{note}</span>}
-		</div>
+		<span className={styles.tokenLineName}>{token}</span>
+		{notes.length > 0 && (
+			<div className={`small ${styles.tokenLineNotes}`}>
+				{notes.map(({ label, value }) => (
+					<span key={label}>
+						{label} <span className="mono">{value}</span>
+					</span>
+				))}
+			</div>
+		)}
 	</div>
 )
