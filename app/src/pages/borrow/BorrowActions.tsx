@@ -1,6 +1,9 @@
-import { useState } from "react"
+import { useImperativeHandle, useRef, useState, type Ref } from "react"
 import { WalletIcon } from "../../components/icons"
-import { AmountInput } from "../../components/ui/AmountInput"
+import {
+	AmountInput,
+	type AmountInputHandle,
+} from "../../components/ui/AmountInput"
 import { CheckList, type Check } from "../../components/ui/CheckList"
 import { Collapse } from "../../components/ui/Collapse"
 import { Modal } from "../../components/ui/Modal"
@@ -23,6 +26,7 @@ import {
 	formatToken,
 	formatUsd,
 } from "../../lib/format"
+import { prefersReducedMotion } from "../../lib/motion"
 import { describeOracle } from "../../lib/oracle"
 import { borrowAprBps } from "../../lib/rates"
 import {
@@ -50,6 +54,11 @@ const UNIT: Record<BorrowTab, TokenSymbol> = {
 	Borrow: "USDC",
 	Repay: "USDC",
 	Withdraw: "tTBILL",
+}
+
+export interface BorrowActionsHandle {
+	/** Shows a tab and puts the cursor in its amount field. */
+	open: (tab: BorrowTab) => void
 }
 
 /** Room left for interest that accrues between signing and execution. */
@@ -258,13 +267,12 @@ const summaryFor = (
 
 export const BorrowActions = ({
 	b,
-	tab,
-	onTab,
+	ref,
 }: {
 	b: Borrower
-	tab: BorrowTab
-	onTab: (tab: BorrowTab) => void
+	ref?: Ref<BorrowActionsHandle>
 }) => {
+	const [tab, setTab] = useState<BorrowTab>("Deposit")
 	const [input, setInput] = useState("")
 	const [confirming, setConfirming] = useState(false)
 	const { run, busy } = useTx()
@@ -282,8 +290,29 @@ export const BorrowActions = ({
 
 	const switchTab = (t: BorrowTab) => {
 		setInput("")
-		onTab(t)
+		setTab(t)
 	}
+
+	const cardRef = useRef<HTMLElement>(null)
+	const amountRef = useRef<AmountInputHandle>(null)
+	useImperativeHandle(ref, () => ({
+		open: (t) => {
+			// Keep a typed amount if its tab is already open
+			if (t !== tab) switchTab(t)
+			amountRef.current?.prompt()
+			// On narrow screens the card is below the positions. The sticky header
+			// is measured because its height changes with the wallet's badges.
+			const top = cardRef.current?.getBoundingClientRect().top ?? 0
+			const header =
+				document.querySelector("header")?.getBoundingClientRect().bottom ?? 0
+			if (top < header || top > window.innerHeight / 2) {
+				window.scrollBy({
+					top: top - header - 12,
+					behavior: prefersReducedMotion() ? "auto" : "smooth",
+				})
+			}
+		},
+	}))
 	const fill = (fraction: number) =>
 		setInput(
 			amountToInput((plan.max * BigInt(Math.round(fraction * 100))) / 100n),
@@ -356,6 +385,7 @@ export const BorrowActions = ({
 
 	return (
 		<section
+			ref={cardRef}
 			className="glass action-card col-side"
 			aria-label="Borrow and repay"
 		>
@@ -367,6 +397,7 @@ export const BorrowActions = ({
 			/>
 			<TokenLine token={unit} notes={b.address ? [plan.note] : undefined} />
 			<AmountInput
+				ref={amountRef}
 				value={input}
 				onChange={setInput}
 				maxLabel={tab === "Borrow" ? "SAFE MAX" : "MAX"}
