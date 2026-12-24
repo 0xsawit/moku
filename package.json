@@ -15,7 +15,8 @@
     "testnet:prices:schedule": "bash scripts/testnet/schedule-prices.sh",
     "testnet:borrow": "bash scripts/testnet/first-borrow.sh",
     "testnet:extend": "node scripts/testnet/extend-ttl.mjs",
-    "demo": "bash scripts/demo/run.sh"
+    "demo": "bash scripts/demo/run.sh",
+    "prepare": "husky || true"
   },
   "workspaces": [
     "app",
@@ -25,6 +26,7 @@
   ],
   "devDependencies": {
     "@theahaco/ts-config": "^1.3.0",
+    "husky": "^9.1.7",
     "prettier": "^3.8.3"
   },
   "prettier": "@theahaco/ts-config/prettier"

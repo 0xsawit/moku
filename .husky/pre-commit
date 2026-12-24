@@ -1,1 +1,8 @@
+#!/bin/sh
+# Lints and formats the staged files in app/ (lint-staged in app/package.json).
+# Worktrees don't always have node_modules, so skip instead of blocking commits.
+if [ ! -x node_modules/.bin/lint-staged ]; then
+	echo "pre-commit: skipped, run npm install to lint staged files" >&2
+	exit 0
+fi
 npx lint-staged

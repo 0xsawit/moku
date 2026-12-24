@@ -28,9 +28,13 @@ interface, so the app is type-checked against the new one.
 - There are no frontend unit tests. `e2e/` is left over from the Scaffold
   template: it is not in CI, and its smoke test looks for a `/debug` link and a
   connect button on `/` that this app doesn't have.
-- `.husky/pre-commit` is not executable, so git skips it, and CI doesn't run
-  Prettier. Format the files you touch with `npx prettier --write <files>`;
-  `npm run format` also rewrites unrelated files.
+- The pre-commit hook runs ESLint and Prettier on staged files in `app/` only
+  (`lint-staged` in `app/package.json`). `npm install` at the repo root sets it
+  up; it skips itself where `node_modules` is missing. A few older files aren't
+  formatted yet, so a small edit to one can bring a larger diff.
+- CI doesn't run Prettier. Outside `app/`, format what you touch with
+  `npx prettier --write <files>`; `npm run format` also rewrites unrelated
+  files.
 
 ## Contracts
 
