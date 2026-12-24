@@ -24,7 +24,9 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 stellar contract build
-bash scripts/ci/gen-clients.sh && npm ci && npm run lint --workspace app && npm run build --workspace app
+bash scripts/ci/gen-clients.sh && npm ci
+npm run build -w guard-oracle -w issuer-registry -w credit-market -w redemption-queue   # clients
+npm run lint --workspace app && npm run build --workspace app
 ```
 
 ## Frontend
