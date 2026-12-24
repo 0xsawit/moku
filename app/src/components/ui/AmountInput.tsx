@@ -1,5 +1,11 @@
-import { useId } from "react"
+import { useId, useImperativeHandle, useRef, type Ref } from "react"
+import { prefersReducedMotion } from "../../lib/motion"
 import styles from "./ui.module.css"
+
+export interface AmountInputHandle {
+	/** Focuses the field and briefly lights its border gold. */
+	prompt: () => void
+}
 
 /**
  * The big amount field with a MAX button and 25/50/75/100% shortcuts.
@@ -15,6 +21,7 @@ export const AmountInput = ({
 	onPercent,
 	suffix,
 	disabled,
+	ref,
 }: {
 	value: string
 	onChange: (next: string) => void
@@ -24,15 +31,39 @@ export const AmountInput = ({
 	onPercent?: (fraction: number) => void
 	suffix?: string
 	disabled?: boolean
+	ref?: Ref<AmountInputHandle>
 }) => {
 	const id = useId()
+	const boxRef = useRef<HTMLDivElement>(null)
+	const inputRef = useRef<HTMLInputElement>(null)
+
+	useImperativeHandle(ref, () => ({
+		prompt: () => {
+			// The caller decides whether the page needs to scroll
+			inputRef.current?.focus({ preventScroll: true })
+			if (prefersReducedMotion()) return
+			// Only a start keyframe: it fades from gold to whatever the CSS says
+			boxRef.current?.animate(
+				[
+					{
+						offset: 0,
+						borderColor: "var(--gold)",
+						boxShadow: "0 0 0 3px #e3a92b40",
+					},
+				],
+				{ duration: 260, easing: "ease-in" },
+			)
+		},
+	}))
+
 	return (
 		<>
-			<div className={`inset ${styles.amountBox}`}>
+			<div ref={boxRef} className={`inset ${styles.amountBox}`}>
 				<label htmlFor={id} className="sr-only">
 					{label}
 				</label>
 				<input
+					ref={inputRef}
 					id={id}
 					className={`mono ${styles.amountInput}`}
 					inputMode="decimal"

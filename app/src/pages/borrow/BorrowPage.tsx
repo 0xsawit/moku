@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef } from "react"
 import { Link } from "react-router-dom"
 import { GetStarted } from "../../components/onboarding/GetStarted"
 import { MarketBar } from "../../components/shell/MarketBar"
@@ -24,7 +24,11 @@ import { describeOracle } from "../../lib/oracle"
 import { HEALTH_COLOR, healthMeter, healthTone } from "../../lib/risk"
 import { BPS, valueAt } from "../../lib/units"
 import styles from "./Borrow.module.css"
-import { BorrowActions, type BorrowTab } from "./BorrowActions"
+import {
+	BorrowActions,
+	type BorrowActionsHandle,
+	type BorrowTab,
+} from "./BorrowActions"
 import { useBorrower, type Borrower } from "./useBorrower"
 
 const dash = "—"
@@ -249,7 +253,9 @@ const Positions = ({
 							},
 							{
 								label: "Liquidation threshold",
-								value: b.params ? formatBps(b.params.liq_threshold_bps, 0) : dash,
+								value: b.params
+									? formatBps(b.params.liq_threshold_bps, 0)
+									: dash,
 							},
 						]}
 						action={
@@ -329,7 +335,8 @@ const Guards = ({ b }: { b: Borrower }) => {
 				<span
 					className={`${styles.guardDot} ${b.issuer?.bondOk === false ? "bad" : "gold"}`}
 				/>
-				Issuer bond {b.issuer ? `${formatTokenWhole(b.issuer.bond)} USDC` : dash}
+				Issuer bond{" "}
+				{b.issuer ? `${formatTokenWhole(b.issuer.bond)} USDC` : dash}
 			</span>
 			<Link to="/oracle" className={styles.guardsLink}>
 				Inspect oracle →
@@ -340,7 +347,7 @@ const Guards = ({ b }: { b: Borrower }) => {
 
 const BorrowPage = () => {
 	const b = useBorrower()
-	const [tab, setTab] = useState<BorrowTab>("Deposit")
+	const actions = useRef<BorrowActionsHandle>(null)
 	const priceAge = b.oracle?.detail.timestamp
 	return (
 		<>
@@ -357,10 +364,10 @@ const BorrowPage = () => {
 				<div className="col-main">
 					<Hero b={b} />
 					<StatusNotice b={b} />
-					<Positions b={b} onAction={setTab} />
+					<Positions b={b} onAction={(tab) => actions.current?.open(tab)} />
 					<Guards b={b} />
 				</div>
-				<BorrowActions b={b} tab={tab} onTab={setTab} />
+				<BorrowActions ref={actions} b={b} />
 			</div>
 		</>
 	)

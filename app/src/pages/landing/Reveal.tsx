@@ -1,8 +1,6 @@
 import { useLayoutEffect, useRef } from "react"
+import { prefersReducedMotion } from "../../lib/motion"
 import styles from "./Landing.module.css"
-
-const reducedMotion = () =>
-	window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
 /**
  * A block that fades up the first time it scrolls into view. What's on screen
@@ -18,7 +16,7 @@ export const Reveal = ({
 	useLayoutEffect(() => {
 		const el = ref.current
 		const { revealHidden = "", revealShown = "" } = styles
-		if (!el || reducedMotion()) return
+		if (!el || prefersReducedMotion()) return
 		// from the top of the document: a new page always starts there
 		if (el.getBoundingClientRect().top + window.scrollY < window.innerHeight)
 			return
