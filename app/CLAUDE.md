@@ -3,114 +3,79 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with
 code in this repository.
 
+The Moku web app: a landing page plus the Borrow, Lend, Issuer, Liquidate and
+Oracle workspaces. Paths below are relative to `app/`. The root `CLAUDE.md`
+covers the contracts and lists which app files copy contract logic.
+
 ## Commands
 
 ```bash
-# Start dev server (runs stellar scaffold watch + vite concurrently)
-npm run dev
-
-# Build for production
-npm run build
-
-# Lint
+npx vite            # http://localhost:5173; needs the generated clients
 npm run lint
-
-# Format
-npm run format
-
-# Build contract TypeScript clients (after contracts are deployed)
-npm run install:contracts   # install deps + build
-npm run build:contracts     # build only
+npm run build       # type-checks (tsc -b), then builds
 ```
 
-There are no automated tests in this project.
+- `npm run dev` and `npm start` also run `stellar scaffold watch`, which
+  rebuilds and redeploys contracts. For the testnet app run Vite alone.
+- A `Cannot find module` error for `credit-market`, `guard-oracle`,
+  `issuer-registry`, `redemption-queue` or `app-lib/clients` means the contract
+  clients aren't generated or built. The commands are under Checks in the root
+  `AGENTS.md`.
+- There are no unit tests. Check changes in the browser: `?watch=G…` on any
+  workspace shows that account read-only, without a wallet (`README.md` has
+  example links).
 
-## Architecture
+## Network and contract IDs
 
-This is a **Scaffold Stellar** frontend — a Vite + React + TypeScript app for
-building Stellar/Soroban smart contract UIs.
+The app only works on testnet. `src/config/deployment.ts` imports
+`../deployments/testnet.json`, and `src/lib/contracts.ts` builds every client
+from those IDs. The RPC URL and passphrase come from the generated clients,
+through `@stellar-scaffold/app-lib/env`.
 
-### Key flows
+Import app-lib by subpath (`/env`, `/format`, `/wallet`), not from its root,
+which pulls the wallet kit into the bundle.
 
-**Contract client generation**: `stellar scaffold watch` (part of `npm run dev`)
-watches for contract changes, compiles Rust contracts to WASM, deploys them, and
-generates TypeScript clients into `packages/<contract-name>/`. These packages
-are npm workspace members and are re-imported as
-`src/contracts/<contract_name>.ts`.
+## Data flow
 
-**Stub files**: `src/contracts/*.ts` (except `util.ts`) are stub files that
-exist so the build succeeds before contracts are generated. When the real client
-is generated, it replaces these stubs. All contract files export a `default`
-instance of the contract client and import `rpcUrl`/`networkPassphrase` from
-`./util`.
+- **Reads:** `reader` → `view()` (`src/lib/call.ts`) → React Query hooks in
+  `src/data/` → one `use*` hook per page (such as
+  `src/pages/borrow/useBorrower.ts`) that combines them.
+- **Writes:** `useTx().run()` builds the call with `clientsFor(address)`, stops
+  before the wallet opens if the simulation failed, shows a toast and
+  invalidates queries. Query keys are in `src/data/protocol.ts`.
+- **Errors:** `src/lib/errors.ts` turns contract error codes into sentences. It
+  finds the contract that raised the code from the diagnostic events, because
+  the generated clients name it with the called contract's enum.
+- **Lists** such as borrowers, liquidators and price history are rebuilt from
+  contract events, which the RPC keeps for about a week, plus the demo accounts
+  (`src/data/activity.ts`).
+- **Amounts** are `bigint` in the contracts' fixed-point units
+  (`src/lib/units.ts`). Keep them `bigint` where the result must match the
+  contract; use numbers only for display.
 
-**Environment config**: Two separate config systems:
+## Shell and wallet
 
-- `scaffold.yml`: Stellar Scaffold CLI config defining networks, accounts, and
-  the contracts deployed to each network. The selected network
-  (`STELLAR_NETWORK`, else `stellar network use`, else `local`) is written into
-  the generated clients, and `@stellar-scaffold/app-lib` reads the frontend's
-  network from there
-- `.env` (copy from `.env.example`): optional `STELLAR_NETWORK`, secrets
-  `scaffold.yml` references as `${env.NAME}`, and your own `PUBLIC_` values
+`WalletProvider` wraps only the workspace routes (`WorkspaceShell`), so the
+landing page never starts the wallet kit. Outside them `useWallet` returns only
+its defaults. Before signing, `useTx` calls `ensureWallet()`, which handles a
+wallet that is on the wrong network or has stopped answering.
 
-### Provider tree (`src/main.tsx`)
+Pages are lazy-loaded through `src/routes.ts`, which also holds the menu and the
+preloaders. A new workspace needs an entry there and a route in `src/App.tsx`.
 
-`NotificationProvider` → `QueryClientProvider` → `WalletProvider` →
-`BrowserRouter`
+## Faucet
 
-### Important directories
+`server/faucet.ts` signs with the issuer keys from the server environment
+(`FAUCET_*`, set in `app/.env` for development). It runs on Vercel through
+`api/faucet.ts` and in development through a middleware in `vite.config.ts`.
 
-- **`src/contracts/`**: Contract client files auto-generated by Scaffold Stellar
-  CLI. `util.ts` reads env vars with Zod validation and exports `rpcUrl`,
-  `networkPassphrase`, `network`, and `labPrefix()`.
-- **`src/debug/`**: Full-featured contract debugger UI at
-  `/debug/:contractName`. Uses `import.meta.glob("../../contracts/*.ts")` to
-  dynamically load all contract clients. Renders contract methods as interactive
-  forms using JSON Schema from contract metadata.
-- **`src/providers/WalletProvider.tsx`**: Manages wallet connection state via
-  `onWalletChange` from `@stellar-scaffold/app-lib` (single subscription
-  covering connect/disconnect/network-switch). The kit owns persistence and
-  restores on reload. Exposes `address`, `balances`, `networkPassphrase`,
-  `isPending`, `signTransaction`, `updateBalances`.
-- **`src/hooks/useWallet.ts`**: Consume `WalletContext` in components.
-- Wallet primitives (`StellarWalletsKit` init, `connectWallet`,
-  `disconnectWallet`, `profileModal`, `signTransaction`, `fetchBalances`) live
-  in the shared `@stellar-scaffold/app-lib` package, not in the template. v2
-  ships its own connect/profile modals, so the template no longer renders a
-  custom disconnect dialog or per-wallet warning badges.
-- **`packages/`**: npm workspace packages for generated contract TypeScript
-  bindings (populated by `stellar scaffold`).
-- **`contracts/`**: Rust/Soroban smart contract source (Cargo workspace with
-  `contracts/*` members).
+- Never give a secret the `PUBLIC_` prefix: Vite exposes those to the browser.
+- Keep the `.js` extension on the import in `api/faucet.ts`; Vercel needs it.
 
-### Routes
+## Styles
 
-- `/` — Home page (`src/pages/Home.tsx`)
-- `/debug` and `/debug/:contractName` — Contract debugger
-  (`src/pages/Debugger.tsx`)
-
-### Vite configuration notes
-
-- Env vars must be prefixed with `PUBLIC_` to be exposed in frontend code
-- WASM support enabled via `vite-plugin-wasm`
-- Node `Buffer` polyfill provided via `vite-plugin-node-polyfills`
-- `@stellar/stellar-xdr-json` excluded from dep optimization (uses WASM)
-- Local friendbot proxied at `/friendbot` → `http://localhost:8000/friendbot`
-
-## Agent skills
-
-### Issue tracker
-
-Issues live in GitHub Issues (`stellar-scaffold/frontend-react`). See
-`../../docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Default five-role vocabulary — `needs-triage`, `needs-info`, `ready-for-agent`,
-`ready-for-human`, `wontfix`. See `../../docs/agents/triage-labels.md`.
-
-### Domain docs
-
-`CONTEXT.md` + `docs/adr/` live at the scaffold monorepo root (`../../`). See
-`../../docs/agents/domain.md`.
+The theme is dark only. Colours and tokens are in `src/styles/theme.css`, shared
+classes (`.glass`, `.panel`, `.btn`, `.badge`, …) in `src/styles/ui.css`, and
+page layout in CSS modules next to each page. Page transitions use React's
+`<ViewTransition>` with the classes in `src/styles/motion.css`; new animations
+must respect `prefers-reduced-motion`, as the existing ones do.
